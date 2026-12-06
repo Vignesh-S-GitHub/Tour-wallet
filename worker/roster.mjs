@@ -4,6 +4,8 @@ const base64 = /^[A-Za-z0-9_-]+$/
 const maxMembers = 100
 const maxSnapshot = 1_300_000
 const maxRequest = 1_370_000
+const versionPattern = /^[a-f0-9-]{36}$/
+const publicRoster = members => members.map(({ id, body }) => ({ id, body }))
 const encoder = new TextEncoder()
 
 class ApiError extends Error {
@@ -49,9 +51,9 @@ function checkedMember(member) {
   return { id: member.id, body: member.body }
 }
 
-async function ownerHash(request) {
+async function credentialHash(request) {
   const key = request.headers.get('Authorization')?.match(/^Bearer ([A-Za-z0-9_-]{43})$/)?.[1]
-  if (!key) throw new ApiError(403, 'Only the organizer can change the invitation.')
+  if (!key) return null
   const hash = await crypto.subtle.digest('SHA-256', encoder.encode(key))
   return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('')
 }
@@ -67,7 +69,8 @@ async function readRoom(db, id) {
 }
 
 async function publishRoom(db, id, request) {
-  const hash = await ownerHash(request)
+  const hash = await credentialHash(request)
+  if (!hash) throw new ApiError(403, 'Only the organizer can change the invitation.')
   const data = await jsonBody(request, maxRequest)
   if (!data || typeof data.snapshot !== 'string' || data.snapshot.length > maxSnapshot || !base64.test(data.snapshot) ||
     typeof data.owner !== 'string' || !identifier.test(data.owner) || !Array.isArray(data.members) || data.members.length > maxMembers) {
@@ -94,24 +97,48 @@ async function publishRoom(db, id, request) {
     const updated = [...combined.values()]
     const saved = await db.prepare('UPDATE rooms SET snapshot = ?, roster = ?, revision = revision + 1 WHERE id = ? AND revision = ?')
       .bind(data.snapshot, JSON.stringify(updated), id, room.revision).run()
-    if (saved.meta.changes) return updated
+    if (saved.meta.changes) return publicRoster(updated)
   }
   throw new ApiError(409, 'The roster changed. Please try again.')
 }
 
 async function joinRoom(db, id, request) {
   const member = checkedMember(await jsonBody(request, 1_024))
+  const hash = await credentialHash(request)
   for (let attempt = 0; attempt < 5; attempt++) {
     const room = await readRoom(db, id)
     const roster = JSON.parse(room.roster)
-    if (roster.some(item => item.id === member.id)) return roster
+    const existing = roster.find(item => item.id === member.id)
+    if (existing) return { members: publicRoster(roster), paymentAuthorized: Boolean(hash && existing.credential_hash === hash) }
     if (roster.length >= maxMembers) throw new ApiError(409, 'This trip is full.')
-    roster.push(member)
+    roster.push({ ...member, credential_hash: hash })
     const updated = await db.prepare('UPDATE rooms SET roster = ?, revision = revision + 1 WHERE id = ? AND revision = ?')
       .bind(JSON.stringify(roster), id, room.revision).run()
-    if (updated.meta.changes) return roster
+    if (updated.meta.changes) return { members: publicRoster(roster), paymentAuthorized: Boolean(hash) }
   }
   throw new ApiError(409, 'The roster changed. Please try joining again.')
+}
+
+async function savePayment(db, id, member, request) {
+  const hash = await credentialHash(request)
+  const room = await readRoom(db, id)
+  const authorized = member === room.owner_id ? room.owner_hash === hash
+    : JSON.parse(room.roster).some(entry => entry.id === member && entry.credential_hash === hash)
+  if (!hash || !authorized) throw new ApiError(403, 'This device cannot publish a payment photo for this traveler.')
+  const data = await jsonBody(request, 1_450_000)
+  if (!data || !versionPattern.test(data.version || '') || (data.previous !== null && !versionPattern.test(data.previous || '')) ||
+      typeof data.body !== 'string' || data.body.length > 1_430_000 || !base64.test(data.body)) {
+    throw new ApiError(400, 'Invalid payment photo.')
+  }
+  const existing = await db.prepare('SELECT version FROM payment_profiles WHERE room_id = ? AND member_id = ?').bind(id, member).first()
+  if (existing?.version === data.version) return { version: data.version }
+  const saved = await db.prepare(`INSERT INTO payment_profiles (room_id, member_id, version, body)
+    SELECT id, ?, ?, ? FROM rooms WHERE id = ? AND snapshot <> ''
+    ON CONFLICT (room_id, member_id) DO UPDATE
+      SET body = excluded.body, version = excluded.version WHERE payment_profiles.version = ?`)
+    .bind(member, data.version, data.body, id, data.previous).run()
+  if (!saved.meta.changes) throw new ApiError(409, 'Payment details changed. Your device will try again.')
+  return { version: data.version }
 }
 
 export default {
@@ -129,17 +156,28 @@ export default {
       } })
     }
     const send = (data, status = 200) => Response.json(data, { status, headers })
-    const [, version, collection, id, section, extra] = new URL(request.url).pathname.split('/')
+    const [, version, collection, id, section, member, extra] = new URL(request.url).pathname.split('/')
     if (version === 'v1' && collection === 'health' && !id && request.method === 'GET') return send({ ready: true })
+    const payment = section === 'payments' && identifier.test(member || '')
     if (version !== 'v1' || collection !== 'rooms' || !roomPattern.test(id || '') || extra !== undefined ||
-      (section !== undefined && section !== 'members')) return send({ error: 'Not found.' }, 404)
+      (!payment && (member !== undefined || (section !== undefined && section !== 'members')))) return send({ error: 'Not found.' }, 404)
     try {
       const db = env.DB
       if (request.method === 'GET') {
-        if (section === 'members') return send({ members: JSON.parse((await readRoom(db, id)).roster) })
+        if (payment) {
+          const entry = await db.prepare(`SELECT p.body, p.version FROM payment_profiles p
+            JOIN rooms r ON r.id = p.room_id WHERE p.room_id = ? AND p.member_id = ? AND r.snapshot <> ''`).bind(id, member).first()
+          if (!entry) throw new ApiError(404, 'This payment photo is unavailable.')
+          return send(entry)
+        }
+        if (section === 'members') {
+          const room = await readRoom(db, id)
+          const payments = await db.prepare('SELECT member_id AS id, version FROM payment_profiles WHERE room_id = ?').bind(id).all()
+          return send({ members: publicRoster(JSON.parse(room.roster)), payments: payments.results })
+        }
         const row = await db.prepare('SELECT snapshot, roster FROM rooms WHERE id = ?').bind(id).first()
         if (!row?.snapshot) throw new ApiError(404, 'This invitation has been closed or is unavailable.')
-        return send({ snapshot: row.snapshot, members: JSON.parse(row.roster) })
+        return send({ snapshot: row.snapshot, members: publicRoster(JSON.parse(row.roster)) })
       }
       if (env.WRITE_LIMIT) {
         const key = request.headers.get('CF-Connecting-IP') || 'unknown'
@@ -147,14 +185,19 @@ export default {
         if (!result.success) throw new ApiError(429, 'Too many requests. Please try again in a minute.')
       }
       if (request.method === 'PUT' && !section) return send({ members: await publishRoom(db, id, request) })
-      if (request.method === 'POST' && section === 'members') return send({ members: await joinRoom(db, id, request) })
+      if (request.method === 'POST' && section === 'members') return send(await joinRoom(db, id, request))
+      if (request.method === 'PUT' && payment) return send(await savePayment(db, id, member, request))
       if (request.method === 'DELETE' && !section) {
-        const hash = await ownerHash(request)
+        const hash = await credentialHash(request)
+        if (!hash) throw new ApiError(403, 'Only the organizer can change the invitation.')
         const room = await db.prepare('SELECT owner_hash FROM rooms WHERE id = ?').bind(id).first()
         if (room) {
           requireOwner(room, hash)
-          await db.prepare('UPDATE rooms SET snapshot = ?, roster = ?, revision = revision + 1 WHERE id = ? AND owner_hash = ?')
-            .bind('', '[]', id, hash).run()
+          await db.batch([
+            db.prepare('UPDATE rooms SET snapshot = ?, roster = ?, revision = revision + 1 WHERE id = ? AND owner_hash = ?')
+              .bind('', '[]', id, hash),
+            db.prepare('DELETE FROM payment_profiles WHERE room_id = ?').bind(id),
+          ])
         }
         return send({ closed: true })
       }

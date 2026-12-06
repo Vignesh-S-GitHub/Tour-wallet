@@ -2,7 +2,8 @@ import Dexie, { type Table } from 'dexie'
 import { create } from 'zustand'
 import { checkPassword, normalizeUsername, passwordAccount, type Account } from './accounts'
 import { inviteFor, mergeRoster, replyFor, type Exchange } from './invitations'
-import { closeLiveRoster, fetchRoster, joinLiveRoster, newLiveRoster, publishRoster } from './live-roster'
+import { closeLiveRoster, derivePaymentToken, fetchRoster, joinLiveRoster, newLiveRoster, newPaymentSeed, publishPayment, publishRoster, readPayment, type PaymentRef } from './live-roster'
+import { qrPhotoUrl } from './qr-photo'
 import { paymentLimit } from './finance'
 import { type Activity, type Attachment, type Expense, type Payment, type Person, type Trip, uid } from './model'
 
@@ -19,7 +20,7 @@ type Action =
   | { type: 'report'; value: Payment }
   | { type: 'confirm'; value: string }
   | { type: 'withdraw'; value: string }
-type Profile = { id: string; name: string; theme: 'light' | 'dark'; active: string }
+type Profile = { id: string; name: string; theme: 'light' | 'dark'; active: string; paymentSeed?: string }
 type Identity = Pick<Account, 'id' | 'username'>
 type StoredTrip = Trip & { workspace: string }
 type State = { ready: boolean; trips: Trip[]; profile: Profile; account?: Identity; online: boolean }
@@ -63,8 +64,14 @@ function update(trip: Trip, action: Action): Trip {
     case 'delete_expense': return { ...trip, expenses: trip.expenses.filter(item => item.id !== action.value) }
     case 'activity': return { ...trip, plan: upsert(trip.plan, action.value) }
     case 'delete_activity': return { ...trip, plan: trip.plan.filter(item => item.id !== action.value) }
-    case 'add_member':
-    case 'profile': return { ...trip, members: upsert(trip.members, action.value) }
+    case 'add_member': return { ...trip, members: upsert(trip.members, action.value) }
+    case 'profile': {
+      const saved = trip.members.find(member => member.id === action.value.id)
+      const { name, upi, qr } = action.value
+      const changed = (saved?.upi || '') !== (upi || '') || saved?.qr?.data !== qr?.data
+      const pendingPayment = changed ? uid() : saved?.pendingPayment
+      return { ...trip, members: upsert(trip.members, { ...saved, id: action.value.id, name, upi, qr, pendingPayment }) }
+    }
     case 'report': return { ...trip, payments: upsert(trip.payments, action.value) }
     case 'confirm': return { ...trip, payments: trip.payments.map(item => item.id === action.value ? { ...item, status: 'confirmed' } : item) }
     case 'withdraw': return { ...trip, payments: trip.payments.filter(item => item.id !== action.value) }
@@ -173,7 +180,7 @@ export async function commit(trip: Trip, action: Action) {
     const latest = await db.workspaceTrips.get([workspace, trip.id])
     if (latest?.liveRoster?.published) {
       validate(latest, workspace, action)
-      const members = await joinLiveRoster(latest.liveRoster.code, action.value)
+      const { members } = await joinLiveRoster(latest.liveRoster.code, action.value)
       await saveRoster(workspace, trip.id, latest.liveRoster.code, members)
       return
     }
@@ -187,6 +194,11 @@ export async function commit(trip: Trip, action: Action) {
     await db.workspaceTrips.put({ ...update(latest, action), workspace })
   })
   await refresh(workspace)
+  if (action.type === 'profile' && navigator.onLine) {
+    const current = await db.workspaceTrips.get([workspace, trip.id])
+    const room = current?.liveRoster
+    if (room?.published && (room.ownerToken || room.memberToken)) void syncTripMembers(workspace, trip.id, room.code).catch(() => {})
+  }
 }
 export async function createTrip(trip: Trip) {
   await commit(trip, { type: 'create', value: trip })
@@ -263,8 +275,85 @@ async function saveRoster(workspace: string, id: string, code: string, members: 
   })
   if (changed) await refresh(workspace)
 }
+async function syncPaymentProfiles(workspace: string, id: string, code: string, payments: PaymentRef[]) {
+  const trip = await db.workspaceTrips.get([workspace, id])
+  const room = trip?.liveRoster
+  if (!trip || !room?.published || room.code !== code) return
+  const refs = new Map(payments.map(ref => [ref.id, ref.version]))
+  const self = trip.members.find(member => member.id === workspace)
+  const previous = refs.get(workspace)
+  if (self && (room.ownerToken || room.memberToken) &&
+      (self.pendingPayment || (!self.paymentVersion && !previous && (self.upi || qrPhotoUrl(self.qr))))) {
+    const version = self.pendingPayment || uid()
+    await publishPayment(room, self, version, previous)
+    await db.transaction('rw', db.workspaceTrips, async () => {
+      const current = await db.workspaceTrips.get([workspace, id])
+      const member = current?.members.find(item => item.id === workspace)
+      if (current?.liveRoster?.code !== code || !member || member.pendingPayment !== self.pendingPayment ||
+          member.paymentVersion !== self.paymentVersion) return
+      await db.workspaceTrips.update([workspace, id], {
+        members: upsert(current.members, { ...member, paymentVersion: version, pendingPayment: undefined }),
+      })
+    })
+    refs.set(workspace, version)
+  }
+  const changes = trip.members.filter(member =>
+    refs.has(member.id) && refs.get(member.id) !== member.paymentVersion &&
+    (member.id !== workspace || (!member.pendingPayment && previous === refs.get(workspace))))
+  if (changes.length) {
+    for (let offset = 0; offset < changes.length; offset += 4) {
+      const batch = await Promise.allSettled(changes.slice(offset, offset + 4).map(async member =>
+        ({ member, details: await readPayment(code, member.id) })))
+      await db.transaction('rw', db.workspaceTrips, async () => {
+        const current = await db.workspaceTrips.get([workspace, id])
+        if (current?.liveRoster?.code !== code) return
+        let members = current.members
+        for (const result of batch) {
+          if (result.status !== 'fulfilled') continue
+          const { details, member } = result.value
+          const saved = members.find(item => item.id === member.id)
+          if (!saved || saved.paymentVersion !== member.paymentVersion ||
+              (saved.id === workspace && saved.pendingPayment)) continue
+          members = upsert(members, { ...saved, upi: details.upi, qr: details.qr, paymentVersion: details.version })
+        }
+        if (members !== current.members) await db.workspaceTrips.update([workspace, id], { members })
+      })
+    }
+    await refresh(workspace)
+  }
+}
+
 export async function syncTripMembers(workspace: string, id: string, code: string) {
-  await saveRoster(workspace, id, code, await fetchRoster(code))
+  try {
+    const roster = await fetchRoster(code)
+    await saveRoster(workspace, id, code, roster.members)
+    await syncPaymentProfiles(workspace, id, code, roster.payments)
+  } catch (error) {
+    if ((error as { status?: number }).status === 404) {
+      await db.transaction('rw', db.workspaceTrips, async () => {
+        const trip = await db.workspaceTrips.get([workspace, id])
+        if (trip?.liveRoster?.code !== code || trip.owner === workspace) return
+        const members = trip.members.map(member => member.id !== workspace && member.paymentVersion ?
+          { ...member, qr: undefined, upi: undefined, paymentVersion: undefined } : member)
+        await db.workspaceTrips.update([workspace, id], { members, liveRoster: { ...trip.liveRoster, published: false } })
+      })
+      await refresh(workspace)
+    }
+    throw error
+  }
+}
+
+async function paymentToken(code: string) {
+  const { account, profile } = useStore.getState()
+  const key = account ? accountKey(account.id) : guestKey
+  const seed = await db.transaction('rw', db.settings, async () => {
+    const saved = await db.settings.get(key)
+    if (saved?.value.paymentSeed) return saved.value.paymentSeed
+    const paymentSeed = newPaymentSeed()
+    await db.settings.put({ key, value: { ...(saved?.value || profile), paymentSeed } })
+    return paymentSeed
+  })
+  return derivePaymentToken(seed, code)
 }
 
 function verifyInvitation(existing: Trip, invitation: Extract<Exchange, { kind: 'invite' }>, workspace: string) {
@@ -287,13 +376,15 @@ export async function joinTrip(exchange: Extract<Exchange, { kind: 'invite' }>, 
   if (!known && source.members.length >= 100) throw new Error('This trip is full.')
   if (!known && source.members.some(item => item.name.toLowerCase() === name.toLowerCase())) throw new Error('Choose a name that is not already on this trip.')
   const code = exchange.liveCode
-  const joined = code ? await joinLiveRoster(code, member) : upsert(source.members, member)
+  const token = code ? await paymentToken(code) : undefined
+  const joined = code ? await joinLiveRoster(code, member, token) : { members: upsert(source.members, member), paymentAuthorized: false }
   await db.transaction('rw', db.workspaceTrips, async () => {
     const current = await db.workspaceTrips.get([workspace, source.id])
     if (current) verifyInvitation(current, exchange, workspace)
     if (current && !code) return
-    const liveRoster = code ? { code, published: true, ownerToken: current?.liveRoster?.ownerToken } : undefined
-    await db.workspaceTrips.put({ ...(current || source), members: mergeRoster(current?.members || source.members, joined),
+    const liveRoster = code ? { code, published: true, ownerToken: current?.liveRoster?.ownerToken,
+      memberToken: joined.paymentAuthorized ? token : current?.liveRoster?.memberToken } : undefined
+    await db.workspaceTrips.put({ ...(current || source), members: mergeRoster(current?.members || source.members, joined.members),
       workspace, shareKey: exchange.key, liveRoster })
   })
   await refresh(workspace)
@@ -333,10 +424,10 @@ function fileData(file: Blob) {
     reader.readAsDataURL(file)
   })
 }
-export async function readAttachment(file: File | undefined, qr = false): Promise<Attachment | undefined> {
+export async function readAttachment(file: File | undefined): Promise<Attachment | undefined> {
   if (!file?.size) return undefined
-  if (!['image/png', 'image/jpeg', 'image/webp', ...(qr ? [] : ['application/pdf'])].includes(file.type) || file.size > 2 * 1024 * 1024) {
-    throw new Error('Choose a supported PNG, JPEG, WebP' + (qr ? '' : ' or PDF') + ' file up to 2 MB.')
+  if (!['image/png', 'image/jpeg', 'image/webp', 'application/pdf'].includes(file.type) || file.size > 2 * 1024 * 1024) {
+    throw new Error('Choose a supported PNG, JPEG, WebP or PDF file up to 2 MB.')
   }
   return { name: file.name, type: file.type, data: await fileData(file) }
 }

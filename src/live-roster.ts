@@ -1,4 +1,5 @@
-import type { Person } from './model'
+import type { Attachment, Person } from './model'
+import { qrPhotoUrl, readQrPhoto } from './qr-photo'
 
 const service = import.meta.env?.VITE_ROSTER_API || 'https://tourwallet-roster.vigneshshanmugam.workers.dev'
 const encoder = new TextEncoder()
@@ -8,8 +9,9 @@ const memberId = /^[A-Za-z0-9_-]{1,64}$/
 const maxSnapshotBytes = 4_000_000
 
 type EncryptedMember = { id: string; body: string }
-type Room = { snapshot: string; members: EncryptedMember[] }
-export type LiveRoster = { code: string; ownerToken?: string; published?: boolean }
+export type PaymentRef = { id: string; version: string }
+type Room = { snapshot: string; members: EncryptedMember[]; payments?: PaymentRef[]; paymentAuthorized?: boolean }
+export type LiveRoster = { code: string; ownerToken?: string; memberToken?: string; published?: boolean }
 
 function base64(bytes: Uint8Array) {
   let value = ''
@@ -45,7 +47,7 @@ async function request<T>(code: string, path: string, method: string, body?: unk
       cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout(12_000) })
   } catch { throw new Error('Could not reach the trip service. Check your connection and try again.') }
   const data = await result.json().catch(() => null)
-  if (!result.ok || !data) throw new Error(data?.error || 'The trip service is temporarily unavailable.')
+  if (!result.ok || !data) throw Object.assign(new Error(data?.error || 'The trip service is temporarily unavailable.'), { status: result.status })
   return data as T
 }
 
@@ -118,15 +120,41 @@ export async function readInvitation(code: string) {
 }
 export async function fetchRoster(code: string) {
   const data = await request<Room>(code, '/members', 'GET')
-  return decodeMembers(await keyFor(code), data.members)
+  return { members: await decodeMembers(await keyFor(code), data.members), payments: data.payments || [] }
 }
-export async function joinLiveRoster(code: string, member: Person) {
+export async function joinLiveRoster(code: string, member: Person, memberToken?: string) {
   const key = await keyFor(code)
-  const roster = await request<Room>(code, '/members', 'POST', await encodeMember(key, member))
+  const roster = await request<Room>(code, '/members', 'POST', await encodeMember(key, member), memberToken)
   const members = await decodeMembers(key, roster.members)
   if (!members.some(item => item.id === member.id)) throw new Error('Could not add you to the member list. Try the invitation again.')
-  return members
+  return { members, paymentAuthorized: Boolean(roster.paymentAuthorized) }
 }
+export function newPaymentSeed() {
+  return base64(crypto.getRandomValues(new Uint8Array(32)))
+}
+export async function derivePaymentToken(seed: string, code: string) {
+  return base64(new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(seed + ':' + code))))
+}
+
+export async function publishPayment(room: LiveRoster, member: Person, version: string, previous?: string) {
+  let qr = member.qr
+  const photo = qrPhotoUrl(qr)
+  if (photo && qr && photo.length > 1_042_000) {
+    const blob = await (await fetch(photo)).blob()
+    qr = await readQrPhoto(new File([blob], qr.name, { type: qr.type }))
+  }
+  const body = await encrypt(await keyFor(room.code), encoder.encode(JSON.stringify({ upi: member.upi, qr })), 'payment:' + member.id)
+  await request(room.code, '/payments/' + encodeURIComponent(member.id), 'PUT', { body, version, previous: previous || null }, room.ownerToken || room.memberToken)
+}
+
+export async function readPayment(code: string, id: string) {
+  const data = await request<{ version: string; body: string }>(code, '/payments/' + encodeURIComponent(id), 'GET')
+  const details = JSON.parse(decoder.decode(await decrypt(await keyFor(code), data.body, 'payment:' + id))) as { upi?: unknown; qr?: Attachment }
+  const upi = typeof details.upi === 'string' && /^[a-zA-Z0-9._-]{2,128}@[a-zA-Z0-9.-]{2,64}$/.test(details.upi) ? details.upi : undefined
+  const qr = qrPhotoUrl(details.qr) ? details.qr : undefined
+  return { upi, qr, version: data.version }
+}
+
 export async function closeLiveRoster(room: LiveRoster) {
   await request(room.code, '', 'DELETE', undefined, room.ownerToken)
 }

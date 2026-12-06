@@ -4,7 +4,7 @@ export const categories = ['Transport', 'Accommodation', 'Food & dining', 'Activ
 export type Category = typeof categories[number]
 export type Split = 'equal' | 'selected' | 'custom' | 'percentage'
 export type Attachment = { name: string; type: string; data?: string; path?: string }
-export type Person = { id: string; name: string; avatar?: string; upi?: string; qr?: Attachment }
+export type Person = { id: string; name: string; avatar?: string; upi?: string; qr?: Attachment; paymentVersion?: string; pendingPayment?: string }
 export type Expense = {
   id: string; title: string; amount: number; category: Category; payer: string
   kind: 'shared' | 'personal' | 'fund'; date: string; method: Split

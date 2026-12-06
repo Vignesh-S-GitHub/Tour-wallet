@@ -4,7 +4,8 @@ import { asset, categories, dateText, days, inr, person, status, tripDays, type 
 import { ledger, paymentLimit } from './finance'
 import { Avatar, Budget, Empty, ExpenseRows, Progress, SectionHead, StatStrip, TripHero, categoryIcons, colors } from './ui'
 import { useStore } from './store'
-import { AttachmentButton, GroupBalanceNotice, mapsUrl, type PaymentTarget } from './forms'
+import { GroupBalanceNotice, mapsUrl, PaymentQr, type PaymentTarget } from './forms'
+import { qrPhotoUrl } from './qr-photo'
 
 const CategoryChart = lazy(() => import('./category-chart'))
 
@@ -94,8 +95,8 @@ function OrganizerPayment({ trip, actor, open }: { trip: Trip; actor: string; op
   return <div className="panel organizer-payment">
     <span className="tile-icon mint"><QrCode size={25}/></span>
     <div><small>Pay to organizer</small><b>{organizer.name}</b>{organizer.upi && <small>{organizer.upi}</small>}
-    {!organizer.upi && !organizer.qr && <small>Payment details haven’t been added yet.</small>}</div>
-    {organizer.qr && <AttachmentButton file={{ ...organizer.qr, name: 'Save QR' }}/>}
+    {!organizer.upi && !qrPhotoUrl(organizer.qr) && <small>Payment details haven’t been added yet.</small>}</div>
+    {organizer.qr && qrPhotoUrl(organizer.qr) && <div className="organizer-qr"><PaymentQr file={organizer.qr} name={organizer.name}/></div>}
     {eligible && <button className="button secondary small" onClick={() => open({ kind: 'advance', from: actor, to: trip.owner })}>{actor === trip.owner ? 'Record' : 'Contribute'}</button>}
   </div>
 }

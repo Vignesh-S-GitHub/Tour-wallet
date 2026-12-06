@@ -1,27 +1,29 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { ArrowRight, Banknote, Check, Clipboard, Download, ExternalLink, ImageUp, Link2, QrCode, Save, Trash2, UsersRound } from 'lucide-react'
 import { asset, categories, days, inr, person, today, toCents, uid, type Activity, type Attachment, type Expense, type Person, type Split, type Trip } from './model'
 import { ledger, paymentLimit, splitAmount } from './finance'
 import { acceptTraveler, attachmentUrl, commit, createTrip, joinTrip, readAttachment, setProfile, useAccount, useStore } from './store'
 import { Avatar, Sheet } from './ui'
 import { download } from './exports'
+import { qrDownloadName, qrPhotoUrl, readQrPhoto } from './qr-photo'
 import { exchangeFromFile, exchangeFromToken, tokenFromLink, type Exchange } from './invitations'
 
 export const formValue = (data: FormData, key: string) => String(data.get(key) || '').trim()
 const moneyField = { type: 'number', min: 0, max: 999999999.99, step: '.01', inputMode: 'decimal' as const }
 export const mapsUrl = (place: string) => 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(place)
 
-export function Form({ children, submit, label, icon, className = '' }: { children: ReactNode; submit: (data: FormData) => Promise<void>; label: string; icon?: ReactNode; className?: string }) {
+export function Form({ children, submit, label, icon, disabled = false, className = '' }: { children: ReactNode; submit: (data: FormData) => Promise<void>; label: string; icon?: ReactNode; disabled?: boolean; className?: string }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
+    if (disabled || busy) return
     setBusy(true); setError('')
     try { await submit(new FormData(event.currentTarget)) }
     catch (cause) { setError(String((cause as { message?: string })?.message || 'Could not save the changes.')) }
     finally { setBusy(false) }
   }
-  return <form className={'form ' + className} onSubmit={onSubmit}>{children}{error && <p role="alert" className="error">{error}</p>}<button className="button primary form-submit" disabled={busy}>{icon || <Check size={17}/>} {busy ? 'Saving…' : label}</button></form>
+  return <form className={'form ' + className} onSubmit={onSubmit}>{children}{error && <p role="alert" className="error">{error}</p>}<button className="button primary form-submit" disabled={busy || disabled}>{icon || <Check size={17}/>} {busy ? 'Saving…' : label}</button></form>
 }
 export function TripForm({ trip, done }: { trip?: Trip; done: (id: string) => void }) {
   const profile = useStore(state => state.profile)
@@ -227,30 +229,69 @@ export function SplitForm({ trip, draft, setDraft, saved }: { trip: Trip; draft:
 }
 const titleForShare = (method: Split, member: string) => (method === 'custom' ? 'Amount for ' : 'Percentage for ') + member
 
-export function AttachmentButton({ file }: { file: Attachment }) {
+export function AttachmentButton({ file, label = file.name, fileName = file.name }: { file: Attachment; label?: string; fileName?: string }) {
   const [error, setError] = useState('')
   return <><button type="button" className="button secondary small" onClick={async () => {
-    try { const url = await attachmentUrl(file); const response = await fetch(url); if (!response.ok) throw new Error('Attachment unavailable.'); download(await response.blob(), file.name) }
+    try { const url = await attachmentUrl(file); const response = await fetch(url); if (!response.ok) throw new Error('Attachment unavailable.'); download(await response.blob(), fileName) }
     catch { setError('Could not download attachment.') }
-  }}><Download size={16}/>{file.name}</button>{error && <small role="alert">{error}</small>}</>
+  }}><Download size={16}/>{label}</button>{error && <small role="alert">{error}</small>}</>
 }
+export function PaymentQr({ file, name, showDownload = true }: { file: Attachment; name: string; showDownload?: boolean }) {
+  const url = qrPhotoUrl(file)
+  if (!url) return null
+  return <div className="payment-qr"><img src={url} alt={'UPI QR for ' + name}/>
+    {showDownload && <AttachmentButton file={file} fileName={qrDownloadName(file)} label="Save QR image"/>}
+  </div>
+}
+
 export function PaymentProfile({ trip, member, close, done }: { trip: Trip; member: Person; close: () => void; done: () => void }) {
-  const [qr, setQr] = useState(member.qr)
-  return <Sheet title="Payment profile" description="Add your personal UPI details for contributions or settlements." close={close}>
-    <Form label="Save payment profile" submit={async data => {
+  const [selected, setSelected] = useState<Attachment>()
+  const [removed, setRemoved] = useState(false)
+  const [processing, setProcessing] = useState(false)
+  const [photoError, setPhotoError] = useState('')
+  const latestPhoto = useRef(0)
+  const qr = selected || (removed ? undefined : member.qr)
+  const room = trip.liveRoster
+  const canShare = room?.published && (room.ownerToken || room.memberToken)
+  const selectPhoto = async (file?: File) => {
+    if (!file) return
+    const selection = ++latestPhoto.current
+    setProcessing(true)
+    setPhotoError('')
+    setSelected(undefined)
+    try {
+      const image = await readQrPhoto(file)
+      if (selection === latestPhoto.current) { setSelected(image); setRemoved(false) }
+    } catch (error) {
+      if (selection === latestPhoto.current) setPhotoError((error as Error).message)
+    } finally {
+      if (selection === latestPhoto.current) setProcessing(false)
+    }
+  }
+  return <Sheet title="Payment profile" description="Save the QR image from your UPI app with this trip." close={close}>
+    <Form label="Save payment profile" disabled={processing || Boolean(photoError)} submit={async data => {
       const upi = formValue(data, 'upi')
       if (upi && !/^[a-zA-Z0-9._-]{2,128}@[a-zA-Z0-9.-]{2,64}$/.test(upi)) throw new Error('Enter a UPI ID in the format name@provider.')
       const name = formValue(data, 'name')
       if (!name) throw new Error('Enter your display name.')
-      const image = await readAttachment(data.get('qr') as File, true) || qr
-      await commit(trip, { type: 'profile', value: { ...member, name, upi, qr: image } })
+      await commit(trip, { type: 'profile', value: { ...member, name, upi, qr } })
       if (!trip.example) await setProfile({ name })
       done()
     }}>
       <label>Display name<input name="name" required defaultValue={member.name} maxLength={50}/></label>
       <label>UPI ID <span className="muted">(optional)</span><input name="upi" defaultValue={member.upi} placeholder="name@provider" autoCapitalize="none"/></label>
-      <label><ImageUp size={17}/> Upload UPI QR <span className="muted">(optional)</span><input type="file" accept="image/png,image/jpeg,image/webp" name="qr"/></label>
-      {qr && <div className="file-line"><AttachmentButton file={qr}/><button type="button" className="text-button" onClick={() => setQr(undefined)}>Remove QR</button></div>}
+      <label><ImageUp size={17}/> {qr ? 'Replace QR photo' : 'Upload UPI QR'}<input type="file" accept="image/*" name="qr"
+        onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; void selectPhoto(file) }}/></label>
+      {processing && <p role="status" className="hint">Preparing your QR photo…</p>}
+      {photoError && <div><p className="error" role="alert">{photoError}</p><button type="button" className="text-button" onClick={() => setPhotoError('')}>Dismiss photo error</button></div>}
+      {qr && <>
+        <b className="hint">{selected ? 'New QR preview' : 'Saved UPI QR'}</b>
+        <PaymentQr file={qr} name={member.name} showDownload={!selected}/>
+        <button type="button" className="text-button" disabled={processing} onClick={() => { setSelected(undefined); setRemoved(true); setPhotoError('') }}>Remove QR</button>
+      </>}
+      <p className="hint">{canShare ? 'Shared trip members can see your saved QR when you’re online.' :
+        room?.published && trip.owner !== member.id ? 'This older membership saves payment photos on this device.' :
+        'The photo stays with this trip on this device.'}</p>
     </Form>
   </Sheet>
 }
@@ -275,19 +316,16 @@ export function PaySheet({ trip, target, close, done, copy }: { trip: Trip; targ
   const [amount, setAmount] = useState(String(limit / 100))
   const opening = target.from === target.to && target.kind === 'advance'
   const [method, setMethod] = useState<'upi' | 'cash'>(target.from === actor && !opening ? 'upi' : 'cash')
-  const [qr, setQr] = useState('')
-  useEffect(() => {
-    let cancelled = false
-    if (recipient?.qr) void attachmentUrl(recipient.qr).then(url => { if (!cancelled) setQr(url) }).catch(() => {})
-    return () => { cancelled = true }
-  }, [recipient?.qr])
+  const qr = recipient?.qr && qrPhotoUrl(recipient.qr) ? recipient.qr : undefined
   const numeric = toCents(amount)
   const canOpen = target.from === actor && !opening && !!recipient?.upi && numeric > 0 && numeric <= limit && method === 'upi'
   const upi = canOpen ? 'upi://pay?' + new URLSearchParams({ pa: recipient.upi!, pn: recipient.name, am: (numeric / 100).toFixed(2), cu: 'INR', tn: trip.name + (target.kind === 'advance' ? ' contribution' : ' settlement') }).toString().replaceAll('+', '%20') : ''
   return <Sheet title={opening ? 'Record your contribution' : target.kind === 'advance' ? 'Contribute to trip' : 'Settle a balance'} description={trip.name + ' · ' + trip.members.length + ' members'} close={close}>
     <div className="pay-amount"><span>{limit ? 'Available to pay' : 'Available balance'}</span><strong>{inr(limit)}</strong></div>
     {!opening && <div className="pay-to"><Avatar member={recipient}/><div><small>Pay to {target.kind === 'advance' ? 'organizer' : 'member'}</small><b>{recipient?.name}</b>{recipient?.upi && <small>{recipient.upi}</small>}</div></div>}
-    {!opening && target.from === actor && <div className="payment-qr">{qr ? <img src={qr} alt={'UPI QR for ' + recipient?.name}/> : <><QrCode size={36}/><p>No UPI QR uploaded</p></>}{qr && <p>Scan with a supported UPI app</p>}</div>}
+    {!opening && target.from === actor && method === 'upi' && (qr && recipient ?
+      <><PaymentQr file={qr} name={recipient.name}/><p className="hint">Scan the QR with your UPI app, or save the image and open it from your gallery in the app.</p></> :
+      !recipient?.upi && <div className="payment-qr"><QrCode size={36}/><p>No UPI QR uploaded</p></div>)}
     <Form label={opening ? 'Record contribution' : method === 'cash' ? 'Record cash payment' : 'I’ve paid'} submit={async () => {
       if (!Number.isSafeInteger(numeric) || numeric <= 0 || numeric > limit) throw new Error('Enter an amount up to ' + inr(limit) + '.')
       await commit(trip, { type: 'report', value: { ...target, id: uid(), amount: numeric, method: opening ? 'opening' : method,
@@ -299,7 +337,6 @@ export function PaySheet({ trip, target, close, done, copy }: { trip: Trip; targ
       {!opening && target.from === actor && <label>Payment method<select value={method} onChange={event => setMethod(event.target.value as 'upi' | 'cash')}><option value="upi">UPI</option><option value="cash">Cash</option></select></label>}
       {!opening && target.from === actor && method === 'upi' && <div className="form-actions">
         {canOpen && <a className="button secondary small" href={upi}><ExternalLink size={15}/> Open UPI app</a>}
-        {qr && recipient?.qr && <AttachmentButton file={{ ...recipient.qr, name: 'Save QR' }}/>}
         {recipient?.upi && <button type="button" className="button secondary small" onClick={() => copy(recipient.upi!)}><Clipboard size={15}/> Copy UPI ID</button>}
       </div>}
       <p className="hint">{opening ? 'This records your own advance in the group-fund ledger.' : 'Payments happen outside TourWallet. The recipient confirms receipt after checking the payment.'}</p>

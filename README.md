@@ -16,7 +16,7 @@ TourWallet is a mobile-first PWA for trip budgeting, expense splitting, advances
 2. Each traveler opens the link or enters the code in **Join Trip** and joins from their account or guest workspace. They immediately join the shared member list. Other devices refresh the list automatically while the trip is open.
 3. Travelers who joined using an older invitation can open the new link once to connect their existing trip copy to the shared list.
 
-Cloudflare Workers and D1 store the encrypted invitation snapshot and roster. The invitation includes the itinerary, members, shared expenses, payment records and organizer UPI ID if set. Accounts, passwords, personal expenses, receipts, expense notes and payment QR images stay on the device. Trip edits such as expenses and itinerary changes are saved in the individual copy. Deleting the organizer’s trip online also closes its invitation.
+Cloudflare Workers and D1 store the encrypted invitation snapshot, roster and shared payment profiles. The invitation includes the itinerary, members, shared expenses, payment records and organizer UPI ID if set. Accounts, passwords, personal expenses, receipts and expense notes stay on the device. Trip edits such as expenses and itinerary changes are saved in the individual copy. Deleting the organizer’s trip online closes its invitation and removes the shared payment profiles.
 
 For offline sharing, use **Download file**. Travelers can then send a join reply, which the organizer can accept from **Members & Invitations**.
 
@@ -38,5 +38,6 @@ The roster API runs from `worker/roster.mjs` with the D1 schema in `worker/schem
 
 - Shared expenses count toward the trip budget and create balances between travelers. Group-fund expenses use the fund and do not create debts to the organizer. Personal expenses stay out of trip spending and settlements.
 - Confirmed advances fund the trip. Reported payments reserve their amount until the recipient confirms receipt.
-- UPI opens the user’s payment app when configured. TourWallet records the payment status separately. Amounts use integer paise.
+- Open **Members & Invitations → QR Setup (Payments)** to upload and preview a UPI QR photo. Save it to keep it with the trip. Organizers and travelers who join with a device payment credential can share their QR with travelers in a live trip. Older traveler memberships can save and download their own photo on their device.
+- Members can save a QR image with its original format extension and scan it in a UPI app. **Open UPI app** uses the recipient’s UPI ID when provided. TourWallet records the payment status separately. Amounts use integer paise.
 - **Settings & Backup** supports a JSON backup, CSV ledger and PDF report.

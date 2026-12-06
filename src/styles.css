@@ -317,7 +317,8 @@ input[type='checkbox'] { width: 17px; height: 17px; accent-color: #087c5a; }
 .pay-to small, .pay-to b { display: block; }
 .pay-to small, .hint { color: var(--sub); font-size: 11px; }
 .payment-qr { display: grid; gap: 4px; place-items: center; border: 1px solid var(--line); border-radius: 9px; padding: 10px; color: var(--sub); font-size: 11px; }
-.payment-qr img { width: 132px; height: 132px; object-fit: contain; background: #fff; }
+.payment-qr img { width: min(100%, 300px); max-height: 50vh; height: auto; object-fit: contain; background: #fff; }
+.organizer-payment > .organizer-qr { flex: 1 0 100%; }
 .toast { position: fixed; z-index: 45; inset: auto 12px 19px; display: flex; justify-content: center; pointer-events: none; }
 .toast span { background: #123c33; color: white; padding: 10px 14px; border-radius: 9px; max-width: 420px; font-size: 12px; font-weight: 700; box-shadow: 0 4px 22px #0b122028; }
 .onboarding { display: grid; place-items: center; min-height: 100dvh; }
