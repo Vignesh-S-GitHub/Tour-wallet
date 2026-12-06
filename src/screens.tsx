@@ -87,7 +87,7 @@ export function ExpenseScreen({ trip, open }: { trip: Trip; open: (expense: Expe
     <div className="list-toolbar"><label className="search"><Search size={18}/><input aria-label="Search expenses" value={query} onChange={event => setQuery(event.target.value)} placeholder="Search expenses"/></label>
     <select className="filter-select" aria-label="Expense category" value={category} onChange={event => setCategory(event.target.value)}><option>All categories</option>{categories.map(item => <option key={item}>{item}</option>)}</select></div>
     {entries.length ? <div className="panel"><ExpenseRows expenses={entries} trip={trip} onClick={open}/></div> :
-      <Empty image={asset('empty-expenses')} title={trip.expenses.length ? 'No matching expenses' : 'No expenses yet'} description={trip.expenses.length ? 'Change the category or search term.' : 'Add an expense to see it here.'}/>}
+      <Empty image={trip.expenses.length ? undefined : asset('expense-journal', 'webp')} title={trip.expenses.length ? 'No matching expenses' : 'No expenses yet'} description={trip.expenses.length ? 'Change the category or search term.' : 'Add an expense to see it here.'}/>}
   </>
 }
 

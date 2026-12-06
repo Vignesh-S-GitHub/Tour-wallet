@@ -243,7 +243,7 @@ select.filter-select { width: auto; }
 .form-panel { max-width: 650px; overflow: hidden; }
 .form { display: flex; flex-direction: column; gap: 12px; }
 .form-panel > .form { padding: 17px; }
-.form-banner { height: 124px; background-position: center 56%; background-size: cover; }
+.form-banner { height: 124px; background-position: center 56%; background-size: cover; background-color: var(--mint); }
 .form-banner.shorter { height: 97px; }
 .form label { display: block; color: var(--ink); font-size: 12px; font-weight: 740; }
 .form label svg { display: inline-block; vertical-align: middle; margin-right: 4px; }

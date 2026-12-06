@@ -25,7 +25,7 @@ export function Form({ children, submit, label, icon, className = '' }: { childr
 }
 export function TripForm({ trip, done }: { trip?: Trip; done: (id: string) => void }) {
   const profile = useStore(state => state.profile)
-  return <div className="form-panel panel"><div className="form-banner" style={{ backgroundImage: 'url(' + asset(trip?.image || 'ooty-banner') + ')' }}/>
+  return <div className="form-panel panel"><div className="form-banner" style={{ backgroundImage: 'url(' + (trip ? asset(trip.image) : asset('trip-departure', 'webp')) + ')' }}/>
   <Form label={trip ? 'Save trip' : 'Create trip'} icon={<Save size={17}/>} submit={async data => {
     const size = Number(data.get('size'))
     const budget = toCents(data.get('budget'))
@@ -87,7 +87,7 @@ export function ExpenseForm({ trip, existing, initial, next, saved }: { trip: Tr
   const [payer, setPayer] = useState(initial?.expense.payer || existing?.payer || actor)
   const [receipt, setReceipt] = useState(initial?.expense.receipt || existing?.receipt)
   const editing = initial?.expense || existing
-  return <div className="form-panel panel"><div className="form-banner shorter" style={{ backgroundImage: 'url(' + asset('food-travel') + ')' }}/>
+  return <div className="form-panel panel"><div className="form-banner shorter" style={{ backgroundImage: 'url(' + asset('journey-receipt', 'webp') + ')' }}/>
   <Form label={kind === 'personal' ? 'Save expense' : 'Choose split'} icon={kind === 'personal' ? <Save size={17}/> : <ArrowRight size={17}/>} submit={async data => {
     const amount = toCents(data.get('amount'))
     const title = formValue(data, 'title')
