@@ -1,0 +1,237 @@
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { ArrowRight, Banknote, Check, Clipboard, Download, ExternalLink, ImageUp, Link2, QrCode, Save, Trash2 } from 'lucide-react'
+import { asset, categories, days, inr, person, today, toCents, uid, type Activity, type Attachment, type Expense, type Person, type Split, type Trip } from './model'
+import { ledger, paymentLimit, splitAmount } from './finance'
+import { attachmentUrl, commit, createTrip, identity, joinTrip, readAttachment, setProfile, useStore } from './store'
+import { Avatar, Sheet } from './ui'
+import { download } from './exports'
+
+export const formValue = (data: FormData, key: string) => String(data.get(key) || '').trim()
+const moneyField = { type: 'number', min: 0, max: 999999999.99, step: '.01', inputMode: 'decimal' as const }
+export const inviteUrl = (trip: Trip) => location.origin + location.pathname + '#/join?code=' + encodeURIComponent(trip.code)
+export const mapsUrl = (place: string) => 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(place)
+
+export function Form({ children, submit, label, icon, className = '' }: { children: ReactNode; submit: (data: FormData) => Promise<void>; label: string; icon?: ReactNode; className?: string }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    setBusy(true); setError('')
+    try { await submit(new FormData(event.currentTarget)) }
+    catch (cause) { setError(String((cause as { message?: string })?.message || 'Could not save the changes.')) }
+    finally { setBusy(false) }
+  }
+  return <form className={'form ' + className} onSubmit={onSubmit}>{children}{error && <p role="alert" className="error">{error}</p>}<button className="button primary form-submit" disabled={busy}>{icon || <Check size={17}/>} {busy ? 'Saving…' : label}</button></form>
+}
+export function TripForm({ trip, done }: { trip?: Trip; done: (id: string) => void }) {
+  const profile = useStore(state => state.profile)
+  return <div className="form-panel panel"><div className="form-banner" style={{ backgroundImage: 'url(' + asset(trip?.image || 'ooty-banner') + ')' }}/>
+  <Form label={trip ? 'Save trip' : 'Create trip'} icon={<Save size={17}/>} submit={async data => {
+    const size = Number(data.get('size'))
+    const budget = toCents(data.get('budget'))
+    const emergency = toCents(data.get('emergency'))
+    const contribution = formValue(data, 'contribution') ? toCents(data.get('contribution')) : Math.ceil(budget / Math.max(1, size))
+    const name = formValue(data, 'name'), destination = formValue(data, 'destination')
+    const start = formValue(data, 'start'), end = formValue(data, 'end')
+    if (!name || !destination || !start || !end || end < start || Date.parse(end) - Date.parse(start) > 364 * 86400000) throw new Error('Enter trip details and a date range of up to 365 days.')
+    if (![budget, emergency, contribution].every(Number.isSafeInteger) || budget <= 0 || emergency > budget) throw new Error('Enter valid amounts. The emergency reserve must fit within the budget.')
+    const value = { name, destination, start, end, budget, emergency, contribution, completed: trip?.completed || false, image: formValue(data, 'image') }
+    if (trip) { await commit(trip, { type: 'trip', value }); done(trip.id); return }
+    const display = formValue(data, 'display')
+    if (!display) throw new Error('Enter your name.')
+    const created: Trip = { ...value, id: uid(), owner: profile.id, code: uid().replaceAll('-', '').slice(0, 12).toUpperCase(), expenses: [], payments: [], plan: [], members: [{ id: profile.id, name: display }] }
+    await createTrip(created)
+    await setProfile({ name: display })
+    done(created.id)
+  }}>
+    {!trip && <label>Your name<input name="display" required maxLength={50} defaultValue={profile.name === 'Guest' ? '' : profile.name} placeholder="e.g. Arun"/></label>}
+    <label>Trip name<input name="name" required maxLength={64} defaultValue={trip?.name} placeholder="e.g. Ooty Adventure"/></label>
+    <label>Destination<input name="destination" required maxLength={80} defaultValue={trip?.destination} placeholder="City or region"/></label>
+    <div className="form-grid"><label>Start date<input name="start" type="date" required defaultValue={trip?.start || today()}/></label><label>End date<input name="end" type="date" required defaultValue={trip?.end || today()}/></label></div>
+    <div className="form-grid"><label>Total budget (₹)<input {...moneyField} name="budget" required min=".01" defaultValue={trip ? trip.budget / 100 : undefined} placeholder="20000"/></label><label>Emergency reserve (₹)<input {...moneyField} name="emergency" defaultValue={trip ? trip.emergency / 100 : 0}/></label></div>
+    <div className="form-grid"><label>Contribution per member (₹)<input {...moneyField} name="contribution" defaultValue={trip ? trip.contribution / 100 : undefined} placeholder={trip ? undefined : 'Auto from budget'}/></label>
+    {trip ? <label>Trip cover<select name="image" defaultValue={trip.image}><option value="ooty-banner">Ooty hills</option><option value="goa">Goa coast</option><option value="munnar">Munnar mountains</option></select></label> : <label>Expected travelers<input type="number" name="size" defaultValue="4" min="1" max="100" required/></label>}</div>
+    {!trip && <label>Trip cover<select name="image"><option value="ooty-banner">Ooty hills</option><option value="goa">Goa coast</option><option value="munnar">Munnar mountains</option></select></label>}
+  </Form></div>
+}
+
+export function JoinForm({ code, done }: { code: string; done: (id: string) => void }) {
+  const profile = useStore(state => state.profile)
+  const [mode, setMode] = useState<'code' | 'link'>('code')
+  return <div className="form-panel panel"><img className="join-art" src={asset('join-trip')} alt=""/>
+  <div className="segments join-tabs"><button className={mode === 'code' ? 'selected' : ''} aria-pressed={mode === 'code'} onClick={() => setMode('code')}><QrCode size={16}/> Invite code</button><button className={mode === 'link' ? 'selected' : ''} aria-pressed={mode === 'link'} onClick={() => setMode('link')}><Link2 size={16}/> Invite link</button></div>
+  <Form label="Join trip" icon={<ArrowRight size={17}/>} submit={async data => {
+    let entered = formValue(data, 'code')
+    if (mode === 'link') {
+      try { entered = new URLSearchParams(new URL(entered).hash.split('?')[1]).get('code') || '' }
+      catch { throw new Error('Paste a valid TourWallet invite link.') }
+    }
+    entered = entered.toUpperCase()
+    if (!/^[A-Z0-9]{6,24}$/.test(entered)) throw new Error('Enter the invite code shared by your organizer.')
+    const name = formValue(data, 'name')
+    if (!name) throw new Error('Enter your name.')
+    const id = await joinTrip(entered, name)
+    await setProfile({ active: id, name })
+    done(id)
+  }}>
+    <label>Your name<input name="name" required maxLength={50} defaultValue={profile.name === 'Guest' ? '' : profile.name} placeholder="Your name in the trip"/></label>
+    <label>{mode === 'code' ? 'Trip code' : 'Full invite link'}<input key={mode} id="code" name="code" type={mode === 'link' ? 'url' : 'text'} required autoCapitalize="characters" defaultValue={mode === 'code' ? code : ''} placeholder={mode === 'code' ? 'Paste the trip code' : 'https://…'}/></label>
+  </Form></div>
+}
+
+export type Draft = { expense: Expense; selected: string[]; weights: Record<string, string> }
+export function ExpenseForm({ trip, existing, initial, next, saved }: { trip: Trip; existing?: Expense; initial?: Draft; next: (draft: Draft) => void; saved: () => void }) {
+  const profile = useStore(state => state.profile)
+  const actor = identity(trip, profile)
+  const [kind, setKind] = useState(initial?.expense.kind || existing?.kind || 'shared')
+  const [payer, setPayer] = useState(initial?.expense.payer || existing?.payer || actor)
+  const [receipt, setReceipt] = useState(initial?.expense.receipt || existing?.receipt)
+  const editing = initial?.expense || existing
+  return <div className="form-panel panel"><div className="form-banner shorter" style={{ backgroundImage: 'url(' + asset('food-travel') + ')' }}/>
+  <Form label={kind === 'personal' ? 'Save expense' : 'Choose split'} icon={kind === 'personal' ? <Save size={17}/> : <ArrowRight size={17}/>} submit={async data => {
+    const amount = toCents(data.get('amount'))
+    const title = formValue(data, 'title')
+    if (!Number.isSafeInteger(amount) || amount <= 0 || !title) throw new Error('Enter a title and a positive amount.')
+    const file = data.get('receipt') as File
+    const newReceipt = await readAttachment(file) || receipt
+    const value: Expense = { id: editing?.id || uid(), title, amount, payer, category: formValue(data, 'category') as Expense['category'],
+      kind, date: formValue(data, 'date'), notes: formValue(data, 'notes'), receipt: newReceipt, method: editing?.method || 'equal',
+      shares: editing?.shares || {}, weights: editing?.weights }
+    if (kind === 'personal') {
+      value.shares = { [payer]: amount }; value.method = 'equal'; value.weights = undefined
+      await commit(trip, { type: 'expense', value }); saved(); return
+    }
+    next({ expense: value, selected: initial?.selected || (existing ? Object.keys(existing.shares) : trip.members.map(item => item.id)),
+      weights: initial?.weights || Object.fromEntries(Object.entries(existing?.weights || existing?.shares || {}).map(([id, n]) => [id, String(n / 100)])) })
+  }}>
+    <label>Expense title<input name="title" required maxLength={80} defaultValue={editing?.title} placeholder="e.g. Lunch in Ooty"/></label>
+    <div className="form-grid"><label>Amount (₹)<input {...moneyField} min=".01" name="amount" required defaultValue={editing ? editing.amount / 100 : undefined} placeholder="0.00"/></label>
+    <label>Category<select name="category" defaultValue={editing?.category}>{categories.map(category => <option key={category}>{category}</option>)}</select></label></div>
+    <label>Expense type<select value={kind} onChange={event => setKind(event.target.value as Expense['kind'])}><option value="shared">Shared · paid by a member</option><option value="fund">Group fund · paid from advances</option><option value="personal">Personal · excluded from trip budget</option></select></label>
+    <div className="form-grid"><label>{kind === 'fund' ? 'Recorded by' : 'Paid by'}<select value={payer} onChange={event => setPayer(event.target.value)} disabled={actor !== trip.owner}>{trip.members.map(member => <option key={member.id} value={member.id}>{member.name}</option>)}</select></label>
+    <label>Date<input type="date" name="date" required defaultValue={editing?.date || today()}/></label></div>
+    <label>Notes <span className="muted">(optional)</span><textarea name="notes" maxLength={500} defaultValue={editing?.notes} rows={2}/></label>
+    <label>Receipt <span className="muted">(optional)</span><input type="file" name="receipt" accept="image/png,image/jpeg,image/webp,application/pdf"/></label>
+    {receipt && <div className="file-line"><AttachmentButton file={receipt}/><button type="button" className="text-button" onClick={() => setReceipt(undefined)}>Remove receipt</button></div>}
+  </Form></div>
+}
+
+const splitNames: Record<Split, string> = { equal: 'Equal', selected: 'Selected members', custom: 'Custom amounts', percentage: 'Percentages' }
+export function SplitForm({ trip, draft, setDraft, saved }: { trip: Trip; draft: Draft; setDraft: (draft: Draft) => void; saved: () => void }) {
+  const { expense, selected, weights } = draft
+  const method = expense.method
+  const ids = method === 'equal' ? trip.members.map(member => member.id) : selected
+  const numeric = Object.fromEntries(ids.map(id => [id, toCents(weights[id] || '')]))
+  let preview: Record<string, number> = {}
+  try { preview = splitAmount(expense.amount, method, ids, numeric) } catch { /* The form shows input errors on submit. */ }
+  return <div className="form-panel panel">
+    <div className="split-overview"><span>Total expense<strong>{inr(expense.amount)}</strong></span><span>{expense.kind === 'fund' ? 'Paid from' : 'Paid by'}<strong>{expense.kind === 'fund' ? 'Group fund' : person(trip, expense.payer)}</strong></span></div>
+    <Form label="Save expense" icon={<Save size={17}/>} submit={async () => {
+      const shares = splitAmount(expense.amount, method, ids, numeric)
+      await commit(trip, { type: 'expense', value: { ...expense, shares, weights: method === 'custom' || method === 'percentage' ? numeric : undefined } })
+      saved()
+    }}>
+      <div className="segments wrap">{Object.entries(splitNames).map(([key, title]) => <button key={key} type="button" aria-pressed={method === key} className={method === key ? 'selected' : ''} onClick={() => setDraft({ ...draft, expense: { ...expense, method: key as Split } })}>{title}</button>)}</div>
+      <div className="split-rows">{trip.members.map(member => <div className="split-row" key={member.id}><Avatar member={member}/><b>{member.name}</b>
+        {method !== 'equal' && <input type="checkbox" aria-label={'Include ' + member.name} checked={selected.includes(member.id)} onChange={event => setDraft({ ...draft, selected: event.target.checked ? [...selected, member.id] : selected.filter(id => id !== member.id) })}/>}
+        {ids.includes(member.id) && (method === 'custom' || method === 'percentage')
+          ? <input className="split-input" {...moneyField} value={weights[member.id] || ''} placeholder={method === 'custom' ? '₹' : '%'} aria-label={titleForShare(method, member.name)} onChange={event => setDraft({ ...draft, weights: { ...weights, [member.id]: event.target.value } })}/>
+          : <span className="split-preview">{inr(preview[member.id] || 0)}</span>}
+      </div>)}</div>
+    </Form>
+  </div>
+}
+const titleForShare = (method: Split, member: string) => (method === 'custom' ? 'Amount for ' : 'Percentage for ') + member
+
+export function AttachmentButton({ file }: { file: Attachment }) {
+  const [error, setError] = useState('')
+  return <><button type="button" className="button secondary small" onClick={async () => {
+    try { const url = await attachmentUrl(file); const response = await fetch(url); if (!response.ok) throw new Error('Attachment unavailable.'); download(await response.blob(), file.name) }
+    catch { setError('Could not download attachment.') }
+  }}><Download size={16}/>{file.name}</button>{error && <small role="alert">{error}</small>}</>
+}
+export function PaymentProfile({ trip, member, close, done }: { trip: Trip; member: Person; close: () => void; done: () => void }) {
+  const [qr, setQr] = useState(member.qr)
+  return <Sheet title="Payment profile" description="Add your personal UPI details for contributions or settlements." close={close}>
+    <Form label="Save payment profile" submit={async data => {
+      const upi = formValue(data, 'upi')
+      if (upi && !/^[a-zA-Z0-9._-]{2,128}@[a-zA-Z0-9.-]{2,64}$/.test(upi)) throw new Error('Enter a UPI ID in the format name@provider.')
+      const name = formValue(data, 'name')
+      if (!name) throw new Error('Enter your display name.')
+      const image = await readAttachment(data.get('qr') as File, true) || qr
+      await commit(trip, { type: 'profile', value: { ...member, name, upi, qr: image } })
+      done()
+    }}>
+      <label>Display name<input name="name" required defaultValue={member.name} maxLength={50}/></label>
+      <label>UPI ID <span className="muted">(optional)</span><input name="upi" defaultValue={member.upi} placeholder="name@provider" autoCapitalize="none"/></label>
+      <label><ImageUp size={17}/> Upload UPI QR <span className="muted">(optional)</span><input type="file" accept="image/png,image/jpeg,image/webp" name="qr"/></label>
+      {qr && <div className="file-line"><AttachmentButton file={qr}/><button type="button" className="text-button" onClick={() => setQr(undefined)}>Remove QR</button></div>}
+    </Form>
+  </Sheet>
+}
+
+export type PaymentTarget = { kind: 'advance' | 'settlement'; from: string; to: string }
+export function PaySheet({ trip, target, close, done, copy }: { trip: Trip; target: PaymentTarget; close: () => void; done: () => void; copy: (text: string) => void }) {
+  const profile = useStore(state => state.profile)
+  const actor = identity(trip, profile)
+  const recipient = trip.members.find(item => item.id === target.to)
+  const limit = paymentLimit(trip, target.kind, target.from, target.to)
+  const [amount, setAmount] = useState(String(limit / 100))
+  const opening = target.from === target.to && target.kind === 'advance'
+  const [method, setMethod] = useState<'upi' | 'cash'>(target.from === actor && !opening ? 'upi' : 'cash')
+  const [qr, setQr] = useState('')
+  useEffect(() => {
+    let cancelled = false
+    if (recipient?.qr) void attachmentUrl(recipient.qr).then(url => { if (!cancelled) setQr(url) }).catch(() => {})
+    return () => { cancelled = true }
+  }, [recipient?.qr])
+  const numeric = toCents(amount)
+  const canOpen = target.from === actor && !opening && !!recipient?.upi && numeric > 0 && numeric <= limit && method === 'upi'
+  const upi = canOpen ? 'upi://pay?' + new URLSearchParams({ pa: recipient.upi!, pn: recipient.name, am: (numeric / 100).toFixed(2), cu: 'INR', tn: trip.name + (target.kind === 'advance' ? ' contribution' : ' settlement') }).toString().replaceAll('+', '%20') : ''
+  return <Sheet title={opening ? 'Record your contribution' : target.kind === 'advance' ? 'Contribute to trip' : 'Settle a balance'} description={trip.name + ' · ' + trip.members.length + ' members'} close={close}>
+    <div className="pay-amount"><span>{limit ? 'Available to pay' : 'Available balance'}</span><strong>{inr(limit)}</strong></div>
+    {!opening && <div className="pay-to"><Avatar member={recipient}/><div><small>Pay to {target.kind === 'advance' ? 'organizer' : 'member'}</small><b>{recipient?.name}</b>{recipient?.upi && <small>{recipient.upi}</small>}</div></div>}
+    {!opening && target.from === actor && <div className="payment-qr">{qr ? <img src={qr} alt={'UPI QR for ' + recipient?.name}/> : <><QrCode size={36}/><p>No UPI QR uploaded</p></>}{qr && <p>Scan with a supported UPI app</p>}</div>}
+    <Form label={opening ? 'Record contribution' : method === 'cash' ? 'Record cash payment' : 'I’ve paid'} submit={async () => {
+      if (!Number.isSafeInteger(numeric) || numeric <= 0 || numeric > limit) throw new Error('Enter an amount up to ' + inr(limit) + '.')
+      await commit(trip, { type: 'report', value: { ...target, id: uid(), amount: numeric, method: opening ? 'opening' : method,
+        status: opening ? 'confirmed' : 'reported', date: today() } })
+      done()
+    }}>
+      {target.from !== actor && <p className="muted">Recording cash received from {person(trip, target.from)}.</p>}
+      <label>Amount (₹)<input {...moneyField} min=".01" required value={amount} onChange={event => setAmount(event.target.value)}/></label>
+      {!opening && target.from === actor && <label>Payment method<select value={method} onChange={event => setMethod(event.target.value as 'upi' | 'cash')}><option value="upi">UPI</option><option value="cash">Cash</option></select></label>}
+      {!opening && target.from === actor && method === 'upi' && <div className="form-actions">
+        {canOpen && <a className="button secondary small" href={upi}><ExternalLink size={15}/> Open UPI app</a>}
+        {qr && recipient?.qr && <AttachmentButton file={{ ...recipient.qr, name: 'Save QR' }}/>}
+        {recipient?.upi && <button type="button" className="button secondary small" onClick={() => copy(recipient.upi!)}><Clipboard size={15}/> Copy UPI ID</button>}
+      </div>}
+      <p className="hint">{opening ? 'This records your own advance in the group-fund ledger.' : 'Payments happen outside TourWallet. The recipient confirms receipt after checking the payment.'}</p>
+    </Form>
+  </Sheet>
+}
+
+export function ActivityForm({ trip, current, day, close, done, remove }: { trip: Trip; current?: Activity; day: number; close: () => void; done: () => void; remove: () => void }) {
+  return <Sheet title={current ? 'Edit itinerary item' : 'Add itinerary item'} close={close}>
+    <Form label="Save itinerary item" submit={async data => {
+      const cost = toCents(data.get('cost'))
+      const title = formValue(data, 'title')
+      if (!title || !Number.isSafeInteger(cost)) throw new Error('Enter an activity and a valid cost.')
+      await commit(trip, { type: 'activity', value: { id: current?.id || uid(), title, day: Number(data.get('day')), time: formValue(data, 'time'),
+        location: formValue(data, 'location'), cost, details: formValue(data, 'details'), kind: formValue(data, 'kind') as Activity['kind'], done: current?.done || false, image: current?.image } })
+      done()
+    }}>
+      <label>Name<input required name="title" maxLength={80} defaultValue={current?.title}/></label>
+      <div className="form-grid"><label>Day<input type="number" min="1" max={days(trip)} required name="day" defaultValue={current?.day || day}/></label><label>Time<input type="time" name="time" required defaultValue={current?.time || '09:00'}/></label></div>
+      <label>Location<input name="location" maxLength={110} defaultValue={current?.location}/></label>
+      <div className="form-grid"><label>Type<select name="kind" defaultValue={current?.kind}><option>Activity</option><option>Hotel</option><option>Transport</option></select></label>
+      <label>Estimated cost (₹)<input {...moneyField} name="cost" defaultValue={current ? current.cost / 100 : ''}/></label></div>
+      <label>Details<textarea name="details" rows={2} maxLength={500} defaultValue={current?.details}/></label>
+    </Form>
+    {current && <button type="button" className="button danger small" onClick={remove}><Trash2 size={16}/> Delete item</button>}
+  </Sheet>
+}
+export function GroupBalanceNotice({ trip }: { trip: Trip }) {
+  const book = ledger(trip)
+  return <div className="notice"><Banknote size={20}/><div><b>Group fund available · {inr(book.fund)}</b><p>Confirmed advances minus expenses paid from the group fund.</p></div></div>
+}
