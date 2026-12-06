@@ -1,11 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { motion, MotionConfig } from 'framer-motion'
-import { ArrowDownLeft, ArrowLeft, ArrowRight, BriefcaseBusiness, CalendarDays, ChartNoAxesColumnIncreasing, Check, ChevronDown, CirclePlus, ClipboardList, Cloud, CloudOff, Compass, House, Link2, Map, Plus, QrCode, ReceiptText, Settings, UserRound, UsersRound, Wallet } from 'lucide-react'
+import { ArrowDownLeft, ArrowLeft, ArrowRight, BriefcaseBusiness, CalendarDays, ChartNoAxesColumnIncreasing, Check, ChevronDown, CirclePlus, ClipboardList, Cloud, CloudOff, Compass, House, Link2, Map, Plus, QrCode, ReceiptText, Settings, Trash2, UserRound, UsersRound, Wallet } from 'lucide-react'
 import '@fontsource-variable/plus-jakarta-sans'
 import { registerSW } from 'virtual:pwa-register'
 import { asset, inr, person, type Activity, type Expense, type Payment } from './model'
-import { useStore, backup, cloud, commit, createTrip, linkGoogle, removeExample, restore, retrySync, setProfile, signInGoogle, start } from './store'
+import { useStore, backup, canDeleteTrip, cloud, commit, createTrip, deleteTrip, linkGoogle, restore, retrySync, setProfile, signInGoogle, start } from './store'
 import { Avatar, Brand, Budget, GoogleMark, Sheet, TripHero } from './ui'
 import { Balances, BudgetScreen, ExpenseScreen, Home, Members, Plan, SettingsView, Trips } from './screens'
 import { ActivityForm, AttachmentButton, ExpenseForm, LocalMemberForm, JoinForm, PaySheet, PaymentProfile, SplitForm, TripForm, type Draft, type PaymentTarget } from './forms'
@@ -32,7 +32,7 @@ type Modal =
   | { type: 'profile' }
   | { type: 'local-member' }
   | { type: 'quick' }
-  | { type: 'confirm'; title: string; description: string; action: () => Promise<void> }
+  | { type: 'confirm'; title: string; description: string; action: () => Promise<void>; deleteLabel?: string; success?: string }
 type InstallPrompt = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> }
 const path = (hash: string) => (hash.replace(/^#\/?/, '').split('?')[0] || 'home')
 const go = (next: string) => { location.hash = '/' + next }
@@ -205,9 +205,15 @@ function App() {
             { id: 'expenses', name: 'Expenses', icon: ReceiptText }, { id: 'plan', name: 'Itinerary', icon: CalendarDays },
             { id: 'members', name: 'Members', icon: UsersRound }, { id: 'balances', name: 'Settlements', icon: Wallet },
           ].map(({ id, name, icon: Icon }) => <button className="panel" key={id} onClick={() => go(id)}><span className="tile-icon mint"><Icon size={19}/></span>{name}<ArrowRight size={16}/></button>)}</div>
-          {trip.example && <button className="button secondary below" onClick={() => setModal({ type: 'confirm', title: 'Remove sample trip?', description: 'The sample and any edits to it will be removed from this device.', action: async () => { await removeExample(trip); go('home') } })}>Remove sample trip</button>}
-          {organizer && !trip.completed && <button className="button secondary below" onClick={() => setModal({ type: 'confirm', title: 'Complete this trip?', description: 'The trip will move to Completed. Your expenses and balances stay available.',
-            action: () => commit(trip, { type: 'trip', value: { name: trip.name, destination: trip.destination, start: trip.start, end: trip.end, budget: trip.budget, emergency: trip.emergency, contribution: trip.contribution, image: trip.image, completed: true } }) })}><Check size={17}/> Complete trip</button>}
+          <div className="form-actions below">
+            {organizer && !trip.completed && <button className="button secondary" onClick={() => setModal({ type: 'confirm', title: 'Complete this trip?', description: 'The trip will move to Completed. Your expenses and balances stay available.',
+              action: () => commit(trip, { type: 'trip', value: { name: trip.name, destination: trip.destination, start: trip.start, end: trip.end, budget: trip.budget, emergency: trip.emergency, contribution: trip.contribution, image: trip.image, completed: true } }) })}><Check size={17}/> Complete trip</button>}
+            {canDeleteTrip(trip, actor) && <button className="button danger" onClick={() => setModal({
+              type: 'confirm', title: 'Delete trip?', deleteLabel: 'Delete trip', success: 'Trip deleted.',
+              description: 'Delete “' + trip.name + '” from this device, along with its itinerary, expenses, receipts and payment records? This can’t be undone in the app.',
+              action: async () => { await deleteTrip(trip.id); go('trips') },
+            })}><Trash2 size={17}/> Delete trip</button>}
+          </div>
         </>}
         {view === 'budget' && <><BudgetScreen trip={trip} actor={actor} open={openPay}/><button className="button secondary below" onClick={() => go('balances')}><Wallet size={17}/> View payment history & confirmations</button></>}
         {view === 'expenses' && <ExpenseScreen trip={trip} open={openExpense} add={addExpense}/>}
@@ -258,9 +264,9 @@ function App() {
     </Sheet>}
     </>}
     {modal?.type === 'confirm' && <Sheet title={modal.title} description={modal.description} close={close}>
-      <div className="form-actions"><button className="button primary" disabled={confirming} onClick={() => {
-        setConfirming(true); void modal.action().then(() => { close(); notify('Changes saved.') }).catch(error => notify(error.message || 'Could not save.')).finally(() => setConfirming(false))
-      }}>{confirming ? 'Saving…' : 'Confirm'}</button><button className="button secondary" onClick={close}>Cancel</button></div>
+      <div className="form-actions"><button className={'button ' + (modal.deleteLabel ? 'danger' : 'primary')} disabled={confirming} onClick={() => {
+        setConfirming(true); void modal.action().then(() => { close(); notify(modal.success || 'Changes saved.') }).catch(error => notify(error.message || 'Could not save.')).finally(() => setConfirming(false))
+      }}>{confirming ? (modal.deleteLabel ? 'Deleting…' : 'Saving…') : (modal.deleteLabel || 'Confirm')}</button><button className="button secondary" onClick={close}>Cancel</button></div>
     </Sheet>}
     <div className="toast" role="status">{flash && <span>{flash}</span>}</div>
   </div>

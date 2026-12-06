@@ -121,7 +121,8 @@ export async function start() {
 export async function commit(trip: Trip, action: Action) {
   const actor = useStore.getState().profile.id
   await db.transaction('rw', db.trips, db.outbox, async () => {
-    const latest = await db.trips.get(trip.id) || trip
+    const latest = action.type === 'create' ? trip : await db.trips.get(trip.id)
+    if (!latest) throw new Error('This trip is no longer available.')
     validate(latest, actor, action)
     await db.trips.put(update(latest, action))
     if (cloud && !latest.localOnly) {
@@ -137,9 +138,25 @@ export async function createTrip(trip: Trip) {
   await commit(value, { type: 'create', value })
   await setProfile({ active: trip.id })
 }
-export async function removeExample(trip: Trip) {
-  if (!trip.example || !trip.localOnly) return
-  await db.trips.delete(trip.id)
+export function canDeleteTrip(trip: Trip, actor: string) {
+  return trip.owner === actor && (!cloud || Boolean(trip.localOnly))
+}
+export async function deleteTrip(id: string) {
+  const actor = useStore.getState().profile.id
+  const active = await db.transaction('rw', db.trips, db.outbox, db.settings, async () => {
+    const trip = await db.trips.get(id)
+    if (!trip) return undefined
+    if (!canDeleteTrip(trip, actor)) throw new Error('Only the organizer can delete a trip saved on this device.')
+    await db.trips.delete(id)
+    await db.outbox.where('trip').equals(id).delete()
+
+    const saved = await db.settings.get('profile')
+    if (!saved || saved.value.active !== id) return undefined
+    const next = (await db.trips.toCollection().first())?.id || ''
+    await db.settings.put({ ...saved, value: { ...saved.value, active: next } })
+    return next
+  })
+  if (active !== undefined) useStore.setState(({ profile }) => ({ profile: { ...profile, active } }))
   await refresh()
 }
 function rekey(trip: Trip, old: string, next: string): Trip {
