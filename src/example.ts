@@ -19,9 +19,9 @@ export function exampleTrip(owner: string): Trip {
     id: uid(), day, time, title, details, location, image, cost: cost * 100, kind, done: false,
   })
   return {
-    id: uid(), localOnly: true, example: true, owner, name: 'Ooty Adventure', destination: 'Ooty, Tamil Nadu',
+    id: uid(), example: true, owner, name: 'Ooty Adventure', destination: 'Ooty, Tamil Nadu',
     start, end, budget: 2000000, contribution: 500000, emergency: 100000, image: 'ooty-banner', completed: false,
-    code: uid().replaceAll('-', '').slice(0, 12).toUpperCase(), members,
+    members,
     expenses: [
       expense('Cab to Ooty', 'Transport', 5000, owner),
       expense('Hotel', 'Accommodation', 4000, ids[1]),

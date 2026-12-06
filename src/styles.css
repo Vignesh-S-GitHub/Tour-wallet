@@ -266,7 +266,6 @@ select.filter-select { width: auto; }
 .split-form-hint small { color: var(--sub); font-size: 11px; }
 .settings-card label { display: block; padding: 13px; font-size: 12px; font-weight: 720; }
 .settings-card label select { margin-top: 6px; }
-.settings-error { margin: 7px 12px; }
 .form-panel { max-width: 650px; overflow: hidden; }
 .form { display: flex; flex-direction: column; gap: 12px; }
 .form-panel > .form { padding: 17px; }
@@ -346,7 +345,6 @@ input[type='checkbox'] { width: 17px; height: 17px; accent-color: #087c5a; }
 .welcome-perks small { font-size: 11px; color: var(--sub); }
 .welcome-copy .button { min-height: 48px; border-radius: 15px; font-size: 14px; }
 .welcome-copy .button small { color: var(--sub); font-size: 11px; }
-.google-mark { font-size: 23px; font-weight: 900; line-height: 1; background: conic-gradient(#4285f4 0 30%,#34a853 30% 53%,#fbbc05 53% 69%,#ea4335 69% 100%); background-clip: text; color: transparent; }
 .organizer-payment { display: flex; gap: 11px; padding: 10px; align-items: center; flex-wrap: wrap; }
 .organizer-payment > div { flex: 1; min-width: 100px; }
 .organizer-payment b, .organizer-payment small { display: block; }
@@ -531,3 +529,6 @@ input[type='checkbox'] { width: 17px; height: 17px; accent-color: #087c5a; }
   .first-trip > img { height: clamp(160px, 53vw, 240px); }
   .first-trip-copy { padding: 21px 16px; }
 }
+
+.account-guest { margin: 0 13px 13px; }
+.invite-preview { font-size: 14px; }

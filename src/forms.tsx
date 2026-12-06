@@ -2,13 +2,13 @@ import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { ArrowRight, Banknote, Check, Clipboard, Download, ExternalLink, ImageUp, Link2, QrCode, Save, Trash2, UsersRound } from 'lucide-react'
 import { asset, categories, days, inr, person, today, toCents, uid, type Activity, type Attachment, type Expense, type Person, type Split, type Trip } from './model'
 import { ledger, paymentLimit, splitAmount } from './finance'
-import { attachmentUrl, cloud, commit, createTrip, joinTrip, readAttachment, setProfile, useStore } from './store'
+import { acceptTraveler, attachmentUrl, commit, createTrip, joinTrip, readAttachment, setProfile, useAccount, useStore } from './store'
 import { Avatar, Sheet } from './ui'
 import { download } from './exports'
+import { exchangeFromFile, exchangeFromToken, tokenFromLink, type Exchange } from './invitations'
 
 export const formValue = (data: FormData, key: string) => String(data.get(key) || '').trim()
 const moneyField = { type: 'number', min: 0, max: 999999999.99, step: '.01', inputMode: 'decimal' as const }
-export const inviteUrl = (trip: Trip) => location.origin + location.pathname + '#/join?code=' + encodeURIComponent(trip.code)
 export const mapsUrl = (place: string) => 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(place)
 
 export function Form({ children, submit, label, icon, className = '' }: { children: ReactNode; submit: (data: FormData) => Promise<void>; label: string; icon?: ReactNode; className?: string }) {
@@ -39,8 +39,8 @@ export function TripForm({ trip, done }: { trip?: Trip; done: (id: string) => vo
     if (trip) { await commit(trip, { type: 'trip', value }); done(trip.id); return }
     const display = formValue(data, 'display')
     if (!display) throw new Error('Enter your name.')
-    const created: Trip = { ...value, id: uid(), owner: profile.id, code: uid().replaceAll('-', '').slice(0, 12).toUpperCase(), expenses: [], payments: [], plan: [], members: [{ id: profile.id, name: display }] }
-    const travelers = cloud ? [] : formValue(data, 'travelers').split(',').map(name => name.trim()).filter(Boolean)
+    const created: Trip = { ...value, id: uid(), owner: profile.id, expenses: [], payments: [], plan: [], members: [{ id: profile.id, name: display }] }
+    const travelers = formValue(data, 'travelers').split(',').map(name => name.trim()).filter(Boolean)
     if (travelers.length > 99 || travelers.some(name => name.length > 50)) throw new Error('Enter up to 99 traveler names of at most 50 characters each.')
     if (new Set([display, ...travelers].map(name => name.toLowerCase())).size !== travelers.length + 1) throw new Error('Use a different name for each traveler.')
     if (travelers.length && !formValue(data, 'contribution')) created.contribution = Math.ceil(budget / (travelers.length + 1))
@@ -56,34 +56,105 @@ export function TripForm({ trip, done }: { trip?: Trip; done: (id: string) => vo
     <div className="form-grid"><label>Total budget (₹)<input {...moneyField} name="budget" required min=".01" defaultValue={trip ? trip.budget / 100 : undefined} placeholder="Enter an amount"/></label><label>Emergency reserve (₹)<input {...moneyField} name="emergency" defaultValue={trip ? trip.emergency / 100 : 0}/></label></div>
     <div className="form-grid"><label>Contribution per member (₹)<input {...moneyField} name="contribution" defaultValue={trip ? trip.contribution / 100 : undefined} placeholder={trip ? undefined : 'Auto from budget'}/></label>
     {trip ? <label>Trip cover<select name="image" defaultValue={trip.image}><option value="ooty-banner">Ooty hills</option><option value="goa">Goa coast</option><option value="munnar">Munnar mountains</option></select></label> : <label>Expected travelers<input type="number" name="size" defaultValue="4" min="1" max="100" required/></label>}</div>
-    {!trip && (!cloud) && <label>Other travelers <span className="muted">(optional)</span><textarea name="travelers" maxLength={500} rows={2} placeholder="Enter names separated by commas"/></label>}
+    {!trip && <label>Other travelers <span className="muted">(optional)</span><textarea name="travelers" maxLength={500} rows={2} placeholder="Enter names separated by commas"/></label>}
     {!trip && <label>Trip cover<select name="image"><option value="ooty-banner">Ooty hills</option><option value="goa">Goa coast</option><option value="munnar">Munnar mountains</option></select></label>}
   </Form></div>
 }
 
-export function JoinForm({ code, done }: { code: string; done: (id: string) => void }) {
+export function AccountForm({ done, guest }: { done: () => void; guest: () => void }) {
+  const [mode, setMode] = useState<'login' | 'register'>('login')
+  return <div className="form-panel panel">
+    <div className="segments join-tabs" role="group" aria-label="Account action">
+      <button className={mode === 'login' ? 'selected' : ''} aria-pressed={mode === 'login'} onClick={() => setMode('login')}>Sign in</button>
+      <button className={mode === 'register' ? 'selected' : ''} aria-pressed={mode === 'register'} onClick={() => setMode('register')}>Create account</button>
+    </div>
+    <Form key={mode} label={mode === 'login' ? 'Sign in' : 'Create account'} icon={<ArrowRight size={17}/>} submit={async data => {
+      const password = String(data.get('password') || '')
+      if (mode === 'register' && password !== data.get('confirmation')) throw new Error('Enter the same password in both fields.')
+      await useAccount(mode, formValue(data, 'username'), password)
+      done()
+    }}>
+      <label>Username<input name="username" required maxLength={32} autoComplete="username" autoCapitalize="none" spellCheck={false}/></label>
+      <label>Password<input name="password" type="password" required maxLength={128} minLength={mode === 'register' ? 10 : undefined} autoComplete={mode === 'register' ? 'new-password' : 'current-password'}/></label>
+      {mode === 'register' && <label>Confirm password<input name="confirmation" type="password" required maxLength={128} autoComplete="new-password"/></label>}
+      <p className="hint">Accounts and guest trips are stored separately in this browser.</p>
+    </Form>
+    <button className="button secondary account-guest" onClick={guest}>Continue as guest</button>
+  </div>
+}
+
+export function JoinForm({ token, done, account }: { token: string; done: (id: string, message: string) => void; account: () => void }) {
   const profile = useStore(state => state.profile)
-  const [mode, setMode] = useState<'code' | 'link'>('code')
-  return <div className="form-panel panel"><img className="join-art" src={asset('join-board')} alt=""/><p className="join-intro">Join an existing trip to plan, share expenses, and travel together.</p>
-  <div className="segments join-tabs"><button className={mode === 'code' ? 'selected' : ''} aria-pressed={mode === 'code'} onClick={() => setMode('code')}><QrCode size={16}/> Invite code</button><button className={mode === 'link' ? 'selected' : ''} aria-pressed={mode === 'link'} onClick={() => setMode('link')}><Link2 size={16}/> Invite link</button></div>
-  <Form label="Join Trip" icon={<ArrowRight size={17}/>} submit={async data => {
-    let entered = formValue(data, 'code')
-    if (mode === 'link') {
-      try { entered = new URLSearchParams(new URL(entered).hash.split('?')[1]).get('code') || '' }
-      catch { throw new Error('Paste a valid TourWallet invite link.') }
-    }
-    entered = entered.toUpperCase()
-    if (!/^[A-Z0-9]{6,24}$/.test(entered)) throw new Error('Enter the invite code shared by your organizer.')
-    const name = formValue(data, 'name')
-    if (!name) throw new Error('Enter your name.')
-    const id = await joinTrip(entered, name)
-    await setProfile({ active: id, name })
-    done(id)
-  }}>
-    <label>Your name<input name="name" required maxLength={50} defaultValue={profile.name === 'Guest' ? '' : profile.name} placeholder="Your name in the trip"/></label>
-    <label>{mode === 'code' ? 'Trip code' : 'Full invite link'}<input key={mode} id="code" name="code" type={mode === 'link' ? 'url' : 'text'} required autoCapitalize="characters" defaultValue={mode === 'code' ? code : ''} placeholder={mode === 'code' ? 'Paste the trip code' : 'https://…'}/></label>
-    <p className="notice"><Link2 size={18}/>{cloud ? 'Join as a guest. A Google account is optional.' : 'Joining across devices requires shared trip setup.'}</p>
-  </Form></div>
+  const signedIn = useStore(state => Boolean(state.account))
+  const [exchange, setExchange] = useState<Exchange>()
+  const [loading, setLoading] = useState(Boolean(token))
+  const [loadError, setLoadError] = useState('')
+  const [mode, setMode] = useState<'link' | 'file'>('link')
+  useEffect(() => {
+    let active = true
+    if (token) void exchangeFromToken(token).then(data => { if (active) setExchange(data) })
+      .catch(error => { if (active) setLoadError(error.message) })
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [token])
+  return <div className="form-panel panel">
+    <img className="join-art" src={asset('join-board')} alt=""/>
+    {loading && <p className="join-intro" role="status">Opening invitation…</p>}
+    {!loading && !exchange && <>
+      <p className="join-intro">Open the link or invitation file your organizer sent.</p>
+      {loadError && <p className="error" role="alert">{loadError}</p>}
+      <div className="segments join-tabs" role="group" aria-label="Invitation format">
+        <button className={mode === 'link' ? 'selected' : ''} aria-pressed={mode === 'link'} onClick={() => setMode('link')}><Link2 size={16}/> Invite link</button>
+        <button className={mode === 'file' ? 'selected' : ''} aria-pressed={mode === 'file'} onClick={() => setMode('file')}><Download size={16}/> Invite file</button>
+      </div>
+      <Form key={mode} label="Open invitation" icon={<ArrowRight size={17}/>} submit={async fields => {
+        if (mode === 'link') setExchange(await exchangeFromToken(tokenFromLink(formValue(fields, 'link'))))
+        else {
+          const file = fields.get('invitation')
+          if (!(file instanceof File) || !file.size) throw new Error('Choose the TourWallet invitation file.')
+          setExchange(await exchangeFromFile(file))
+        }
+      }}>
+        {mode === 'link' ? <label>Invitation or reply link<input name="link" type="url" required placeholder="Paste the TourWallet link"/></label> :
+          <label>Invitation or reply file<input name="invitation" type="file" accept=".tourwallet,application/json" required/></label>}
+      </Form>
+    </>}
+    {!loading && exchange && <Form key={exchange.kind} label={exchange.kind === 'invite' ? 'Join trip' : 'Accept traveler'} submit={async fields => {
+      if (exchange.kind === 'reply') {
+        done(await acceptTraveler(exchange), 'Traveler added to the group.')
+        return
+      }
+      const name = formValue(fields, 'name')
+      if (!name) throw new Error('Enter the name you want to use on this trip.')
+      const id = await joinTrip(exchange, name)
+      await setProfile({ active: id, name })
+      done(id, 'Trip joined. Send your join reply from Members & Invitations.')
+    }}>
+      {exchange.kind === 'invite' ? <>
+        <div className="invite-preview notice"><Link2 size={20}/><div><b>{exchange.trip.name}</b><p>{exchange.trip.destination} · {person(exchange.trip, exchange.trip.owner)} invited you.</p></div></div>
+        <label>Your name<input name="name" required maxLength={50} defaultValue={profile.name === 'Guest' ? '' : profile.name} placeholder="Your name in the trip"/></label>
+        <p className="hint">This saves a trip copy in your {signedIn ? 'account' : 'guest workspace'}. Send your join reply to the organizer so they can add you to their copy.</p>
+      </> : <p className="notice"><UsersRound size={20}/> Add {exchange.traveler.name} to this trip?</p>}
+    </Form>}
+    {!signedIn && token && <button className="button secondary account-guest" onClick={account}>Sign in to use your account</button>}
+  </div>
+}
+
+export function ShareTripSheet({ data, link, close, copy }: { data: Exchange; link: string; close: () => void; copy: (value: string) => void }) {
+  const invite = data.kind === 'invite'
+  return <Sheet title={invite ? 'Share trip invitation' : 'Send join reply'} close={close} description={invite ?
+    'Send this to your travelers. It includes a copy of the itinerary, group members, shared expenses, payment totals and any organizer UPI ID.' :
+    'Send this to the organizer. They can open it and add you to their trip.'}>
+    <div className="form">
+      {link && <label>{invite ? 'Invitation link' : 'Join reply link'}<textarea readOnly rows={2} value={link} onFocus={event => event.currentTarget.select()}/></label>}
+      {!link && <p className="hint">Use the downloadable file to send this invitation.</p>}
+      <div className="form-actions">
+        {link && <button className="button primary" onClick={() => copy(link)}><Clipboard size={17}/> Copy link</button>}
+        {link && typeof navigator.share === 'function' && <button className="button secondary" onClick={() => void navigator.share({ url: link }).catch(() => {})}><Link2 size={17}/> Share link</button>}
+        <button className="button secondary" onClick={() => download(new Blob([JSON.stringify(data)], { type: 'application/json' }), invite ? 'trip-invite.tourwallet' : 'join-reply.tourwallet')}><Download size={17}/> Download file</button>
+      </div>
+    </div>
+  </Sheet>
 }
 
 export type Draft = { expense: Expense; selected: string[]; weights: Record<string, string> }

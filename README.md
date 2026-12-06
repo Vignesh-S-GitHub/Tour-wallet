@@ -2,11 +2,26 @@
 
 **Plan Together. Spend Smarter.**
 
-TourWallet is a guest-first, mobile-first PWA for trip budgets, advances, expense splitting, UPI settlement tracking and itineraries.
+TourWallet is a mobile-first PWA for trip budgeting, expense splitting, advances, payment tracking and day-by-day itineraries.
 
-## Run locally
+## Accounts and trip data
 
-Use Node.js 24. From this folder run:
+- Create a username and password or continue as a guest. Each account and the guest workspace have their own trips and preferences in this browser. Use **Settings & Backup** to switch between them.
+- Password verification uses a salted PBKDF2 verifier on the device. Accounts and passwords do not travel across devices. Export a JSON backup to move trip records to another browser or account.
+- Open **Trip Overview → Delete trip** to remove a trip and its records from your workspace. Keep a separate backup if you need to restore it later.
+
+## Cross-device group invitations
+
+1. In an organizer’s trip, open **Members & Invitations → Share trip invitation**. Copy the link or download the invitation file and send it privately to the traveler.
+2. The traveler opens the link or imports the file from **Join Trip**. They enter their name and save a trip copy in their account or guest workspace.
+3. In their copy, they open **Members & Invitations → Send join reply** and send the link or file back to the organizer.
+4. The organizer opens that reply in the workspace they used to invite the traveler and accepts it. The traveler then appears in the organizer’s member list and can be included in new expense splits.
+
+The invitation carries the itinerary, membership list, shared expenses, payment records and organizer UPI ID if set. It excludes personal expenses, receipts, expense notes and payment QR images. Each device edits its own copy. The join reply is the only update applied to the organizer’s copy through this exchange. Links use a URL fragment. Larger invitations can be sent as files.
+
+## Run locally or publish
+
+Use Node.js 24.
 
 ```sh
 npm ci
@@ -14,32 +29,11 @@ npm test
 npm run dev
 ```
 
-To test PWA installation and offline reload, run `npm run build` and `npm run preview`. Open the preview while online so the service worker can cache the app. Installation uses the browser's install option when supported. The welcome screen opens on a first visit and remains available at `#/welcome`. Start as a guest to create a trip, or explore the optional Ooty sample trip. The sample lives only on your device and can be removed from its trip overview.
+Run `npm run build` and `npm run preview` to check the production PWA. Open it once online before testing offline reload or using the browser’s install option. The GitHub Actions workflow builds and publishes the static app on pushes to `main` when GitHub Pages uses GitHub Actions as its publishing source.
 
-Local mode stores trips, receipts, payment records and settings in IndexedDB. In local mode, you can add travelers when creating the trip or from **Members & Invitations**. Their shares and settlements are tracked on your device. Cross-device invitations, live sync and Google sign-in require shared mode. To remove a local trip, open its **Trip Overview**, select **Delete trip**, and confirm. This removes the itinerary, expenses, receipts and payment records from that device. The JSON backup includes local trip records and cached attachments. Restoring a backup adds missing trips to that device and keeps any existing trip with the same ID. It does not publish the restored records.
+## Money and exports
 
-## Enable shared trips
-
-1. Use a dedicated Supabase project. Apply `supabase/migrations/202612060001_tourwallet.sql` using the Supabase SQL editor or CLI.
-2. Enable Anonymous Sign-ins in Supabase Authentication. Set appropriate signup rate limits before opening guest access to the public.
-3. Copy `.env.example` to `.env.local` and set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY`. Use the browser-safe publishable key. Start or rebuild the app after changing either value.
-4. For Google support, configure the Google Auth provider, enable manual identity linking and add the full deployed site URL, including the repository subpath and trailing slash, to the allowed redirect URLs. Set the Google OAuth callback URL to the one shown in your Supabase Google provider settings. Existing guests can link from Settings. On a fresh device, choose **Sign in with Google** to access trips from a previously linked profile.
-5. Start a new shared trip after configuring the backend. Invite another browser profile using the generated code or link. The organizer can set their UPI QR and ID from **Members & invitations → Payment profile**.
-
-The migration enables trip membership policies, private Storage for QR codes and receipts, and Realtime for trip changes. The app queues edits in IndexedDB and retries on reconnect or from Settings. A valid shared invitation requires connectivity to join the first time.
-
-## Publish to GitHub Pages
-
-Push the contents of this folder to the root of a GitHub repository with a `main` branch. Under **Settings → Pages**, select **GitHub Actions** as the source. For shared mode, set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` as repository Actions variables. The included Pages workflow installs dependencies, runs the finance tests, builds and deploys the static site. Without the variables, it deploys in local mode.
-
-## Financial behavior
-
-- Budget spending includes shared and group-fund expenses. Personal expenses are kept in expense history and do not affect the trip budget or settlements.
-- Confirmed advances are tracked as contributions. They are never travel expenses. When an expense uses the group fund, it reduces the available fund without generating a personal debt to the organizer.
-- The sender reports a payment or the recipient records cash. A reported payment reserves its amount. The recipient confirms it before it changes the contribution or settlement balance.
-- The organizer can record their own advance directly as own funds. An uploaded UPI QR image belongs to its recipient. Android UPI redirection uses the recipient's configured UPI ID with the entered amount. A return from a payment app changes no payment state.
-- Settlements are recommendations based on confirmed payments and shared expenses. All ledger and split amounts use integer paise.
-
-## Exports
-
-Use **Settings & backup** to download a JSON backup, a trip PDF or a CSV with expenses and payment history.
+- Shared expenses count toward the trip budget and create balances between travelers. Group-fund expenses use the fund and do not create debts to the organizer. Personal expenses stay out of trip spending and settlements.
+- Confirmed advances fund the trip. Reported payments reserve their amount until the recipient confirms receipt.
+- UPI opens the user’s payment app when configured. TourWallet records the payment status separately. Amounts use integer paise.
+- **Settings & Backup** supports a JSON backup, CSV ledger and PDF report.

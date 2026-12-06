@@ -13,7 +13,7 @@ function tripFixture(): Trip {
   return {
     id: 'fixture', name: 'Fixture', destination: 'Fixture', start: '2026-01-01', end: '2026-01-02',
     budget: 2000000, emergency: 0, contribution: 500000, owner: 'owner', members,
-    code: 'FIXTURE', completed: false, image: 'ooty-banner', plan: [],
+    completed: false, image: 'ooty-banner', plan: [],
     expenses: [expense('fund', 800000, 'fund'), expense('shared', 400000, 'shared')],
     payments: ids.slice(0, 3).map(from => ({ id: from, from, to: 'owner', amount: 500000,
       kind: 'advance', method: 'cash', status: 'confirmed', date: '2026-01-01' })),

@@ -2,9 +2,9 @@ import { lazy, Suspense, useMemo, useState } from 'react'
 import { ArrowDownLeft, ArrowRight, ArrowUpRight, Banknote, CalendarDays, Check, ChevronRight, CircleCheck, Cloud, CloudOff, Copy, Crown, Download, ExternalLink, FileSpreadsheet, FileText, Link2, MapPin, Moon, Plus, QrCode, Search, Settings, Smartphone, Sun, Upload, UserRound, UsersRound, Wallet } from 'lucide-react'
 import { asset, categories, dateText, days, inr, person, status, tripDays, type Activity, type Expense, type Payment, type Trip } from './model'
 import { ledger, paymentLimit } from './finance'
-import { Avatar, Budget, Empty, ExpenseRows, GoogleMark, Progress, SectionHead, StatStrip, TripHero, categoryIcons, colors } from './ui'
-import { cloud, useStore } from './store'
-import { AttachmentButton, GroupBalanceNotice, inviteUrl, mapsUrl, type PaymentTarget } from './forms'
+import { Avatar, Budget, Empty, ExpenseRows, Progress, SectionHead, StatStrip, TripHero, categoryIcons, colors } from './ui'
+import { useStore } from './store'
+import { AttachmentButton, GroupBalanceNotice, mapsUrl, type PaymentTarget } from './forms'
 
 const CategoryChart = lazy(() => import('./category-chart'))
 
@@ -74,7 +74,7 @@ export function BudgetScreen({ trip, actor, open }: { trip: Trip; actor: string;
         const limit = paymentLimit(trip, 'advance', member.id, trip.owner)
         return <div className="member-row" key={member.id}><Avatar member={member}/><span className="row-title"><b>{member.name}</b><small>{member.id === trip.owner ? 'Organizer' : 'Member'} · {inr(amount)} received</small></span><span className={'status-pill ' + state.toLowerCase()}>{state}</span>
           {limit > 0 && (actor === member.id || actor === trip.owner) && <button className="button secondary small" onClick={() => open({ kind: 'advance', from: member.id, to: trip.owner })}>{actor === member.id ? actor === trip.owner ? 'Record' : 'Pay' : 'Cash'}</button>}
-          {limit > 0 && actor === trip.owner && actor !== member.id && cloud && !trip.localOnly && <a className="icon-button" aria-label={'Remind ' + member.name + ' on WhatsApp'} href={'https://wa.me/?text=' + encodeURIComponent('Hi ' + member.name + ', your pending contribution for ' + trip.name + ' is ' + inr(limit) + '. ' + inviteUrl(trip))} target="_blank" rel="noreferrer"><ExternalLink size={16}/></a>}
+          {limit > 0 && actor === trip.owner && actor !== member.id && <a className="icon-button" aria-label={'Remind ' + member.name + ' on WhatsApp'} href={'https://wa.me/?text=' + encodeURIComponent('Hi ' + member.name + ', your pending contribution for ' + trip.name + ' is ' + inr(limit) + '.')} target="_blank" rel="noreferrer"><ExternalLink size={16}/></a>}
         </div>
       })}</div><div className="below"><GroupBalanceNotice trip={trip}/></div>
       <section className="below"><SectionHead title="Organizer payment"/><OrganizerPayment trip={trip} actor={actor} open={open}/></section></section>
@@ -136,23 +136,21 @@ export function Balances({ trip, actor, open, review }: { trip: Trip; actor: str
   </>
 }
 
-export function Members({ trip, actor, profile, add, copy }: { trip: Trip; actor: string; profile: () => void; add: () => void; copy: (value: string) => void }) {
-  const shared = cloud && !trip.localOnly
+export function Members({ trip, actor, profile, add, share, openReply }: { trip: Trip; actor: string; profile: () => void; add: () => void; share: () => void; openReply: () => void }) {
+  const organizer = trip.owner === actor
   return <>
     <section className="members-banner" style={{ backgroundImage: 'linear-gradient(0deg,#093d29b0,#083b2926),url(' + asset('trip-hills') + ')' }}>
       <span className="tile-icon"><UsersRound size={23}/></span><div><h2>{trip.name}</h2><p>{trip.members.length} members</p></div>
     </section>
     <div className="dashboard-bottom">
       <section><div className="panel rows">{trip.members.map(member => <div className="member-row" key={member.id}><Avatar member={member}/><span className="row-title"><b>{member.name}{member.id === actor && <small> · You</small>}</b></span><span className={'status-pill ' + (member.id === trip.owner ? 'confirmed' : 'neutral')}>{member.id === trip.owner && <Crown size={13}/>}{member.id === trip.owner ? 'Organizer' : 'Member'}</span></div>)}</div></section>
-      <section><SectionHead title={shared ? 'Invite to Trip' : 'Travel Together'}/>
+      <section><SectionHead title="Cross-device invitations"/>
         <div className="panel settings-card invite-settings">
-          {shared ? <>
-            <SettingRow icon={<Link2 size={21}/>} title="Share Invitation Link" detail="Send a link to join the trip" onClick={() => copy(inviteUrl(trip))}/>
-            <SettingRow icon={<QrCode size={21}/>} title="Share Trip Code" detail={trip.code} onClick={() => copy(trip.code)}/>
-          </> : <>
-            {actor === trip.owner && <SettingRow icon={<UsersRound size={20}/>} title="Add Traveler" detail="Include someone in splits on this device" onClick={add}/>}
-            <SettingRow icon={<Link2 size={20}/>} title="Cross-device invitations" detail="Available with shared trip setup"/>
-          </>}
+          {organizer ? <>
+            {!trip.completed && <SettingRow icon={<Link2 size={21}/>} title="Share trip invitation" detail="Send travelers a link or invitation file" onClick={share}/>}
+            {!trip.completed && <SettingRow icon={<Upload size={20}/>} title="Open a join reply" detail="Add a traveler who sent you their reply" onClick={openReply}/>}
+            <SettingRow icon={<UsersRound size={20}/>} title="Add Traveler" detail="Include someone in splits on this device" onClick={add}/>
+          </> : trip.shareKey && <SettingRow icon={<Link2 size={20}/>} title="Send join reply" detail="Ask the organizer to add you to their trip" onClick={share}/>}
         </div>
         {trip.members.some(member => member.id === actor) && <div className="panel settings-card payment-profile-card"><SettingRow icon={<QrCode size={21}/>} title="QR Setup (Payments)" detail="Manage your UPI ID and payment QR" onClick={profile}/></div>}
       </section>
@@ -186,15 +184,15 @@ export function SettingRow({ icon, title, detail, onClick }: { icon: React.React
   const values = <><span className="tile-icon mint">{icon}</span><span className="row-title"><b>{title}</b>{detail && <small>{detail}</small>}</span>{onClick && <ChevronRight size={16}/>}</>
   return onClick ? <button className="setting-row" onClick={onClick}>{values}</button> : <div className="setting-row">{values}</div>
 }
-export function SettingsView({ theme, name, setTheme, open, localBackup, upload, retry, google, pdf, csv, install, installable, canLink }: {
+export function SettingsView({ theme, name, setTheme, open, localBackup, upload, accountAction, pdf, csv, install, installable }: {
   theme: 'light' | 'dark'; name: string; setTheme: (theme: 'light' | 'dark') => void; open: () => void;
-  localBackup: () => void; upload: () => void; retry: () => void; google: () => void; pdf?: () => void; csv?: () => void; install: () => void; installable: boolean; canLink: boolean
+  localBackup: () => void; upload: () => void; accountAction: () => void; pdf?: () => void; csv?: () => void; install: () => void; installable: boolean
 }) {
-  const { sync, pending, online, linked, lastError } = useStore()
+  const { account, online } = useStore()
   return <div className="dashboard-bottom settings-grid">
     <section><SectionHead title="Profile & appearance"/><div className="panel settings-card">
-      <div className="settings-profile" style={{ backgroundImage: 'linear-gradient(90deg,var(--mint) 32%,transparent),url(' + asset('trip-hills') + ')' }}><span className="tile-icon mint"><UserRound size={27}/></span><div><b>{name === 'Guest' ? 'Guest User' : name}</b><p>{linked ? 'Google account linked' : 'Using TourWallet as a guest'}</p></div></div>
-      <SettingRow icon={<GoogleMark/>} title={linked ? 'Google account linked' : canLink ? 'Link Google account' : 'Sign in with Google'} detail={cloud ? 'Optional sign-in for access on other devices' : 'Available after Supabase is configured'} onClick={linked || !cloud ? undefined : google}/>
+      <div className="settings-profile" style={{ backgroundImage: 'linear-gradient(90deg,var(--mint) 32%,transparent),url(' + asset('trip-hills') + ')' }}><span className="tile-icon mint"><UserRound size={27}/></span><div><b>{name === 'Guest' ? 'Guest User' : name}</b><p>{account ? '@' + account.username : 'Using TourWallet as a guest'}</p></div></div>
+      <SettingRow icon={<UserRound size={19}/>} title={account ? 'Sign out to guest' : 'Sign in or create an account'} detail={account ? 'Switch to your guest workspace' : 'Use a username and password on this device'} onClick={accountAction}/>
     </div></section>
     <section className="settings-appearance"><div className="panel settings-card">
       <div className="setting-row"><span className="tile-icon mint"><Settings size={18}/></span><span className="row-title"><b>Theme</b></span><div className="segments"><button aria-label="Light theme" aria-pressed={theme === 'light'} className={theme === 'light' ? 'selected' : ''} onClick={() => setTheme('light')}><Sun size={17}/> Light</button><button aria-label="Dark theme" aria-pressed={theme === 'dark'} className={theme === 'dark' ? 'selected' : ''} onClick={() => setTheme('dark')}><Moon size={17}/> Dark</button></div></div>
@@ -205,8 +203,7 @@ export function SettingsView({ theme, name, setTheme, open, localBackup, upload,
       <SettingRow icon={<CloudOff size={19}/>} title="Offline mode" detail="Your saved trip data is available offline"/>
       <SettingRow icon={<Download size={19}/>} title="Local Backup" detail="Save all your own trips as JSON" onClick={localBackup}/>
       <SettingRow icon={<Upload size={19}/>} title="Restore from backup" detail="Import trips from a TourWallet JSON file" onClick={upload}/>
-      <SettingRow icon={online ? <Cloud size={19}/> : <CloudOff size={19}/>} title={online ? 'Sync status · ' + sync : 'Offline'} detail={pending ? pending + ' queued update' + (pending === 1 ? '' : 's') : 'Trip data is saved on this device'} onClick={cloud && online ? retry : undefined}/>
-      {lastError && <p className="error settings-error">{lastError}</p>}
+      <SettingRow icon={online ? <Cloud size={19}/> : <CloudOff size={19}/>} title={online ? 'On this device' : 'Offline'} detail="Trip changes are saved on this device."/>
       {csv && <SettingRow icon={<FileSpreadsheet size={19}/>} title="Export CSV" detail="Expenses and payment history for the selected trip" onClick={csv}/>}
       {pdf && <SettingRow icon={<FileText size={19}/>} title="Export PDF" detail="Budget, expenses and balances for the selected trip" onClick={pdf}/>}
     </div></section>

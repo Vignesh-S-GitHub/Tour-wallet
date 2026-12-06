@@ -1,16 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { motion, MotionConfig } from 'framer-motion'
-import { ArrowDownLeft, ArrowLeft, ArrowRight, BriefcaseBusiness, CalendarDays, ChartNoAxesColumnIncreasing, Check, ChevronDown, CirclePlus, ClipboardList, Cloud, CloudOff, Compass, House, Link2, Map, Plus, QrCode, ReceiptText, Settings, Trash2, UserRound, UsersRound, Wallet } from 'lucide-react'
+import { ArrowDownLeft, ArrowLeft, ArrowRight, BriefcaseBusiness, CalendarDays, ChartNoAxesColumnIncreasing, Check, ChevronDown, CirclePlus, ClipboardList, Cloud, CloudOff, Compass, House, Link2, Map, Plus, ReceiptText, Settings, Trash2, UserRound, UsersRound, Wallet } from 'lucide-react'
 import '@fontsource-variable/plus-jakarta-sans'
 import { registerSW } from 'virtual:pwa-register'
 import { asset, inr, person, type Activity, type Expense, type Payment } from './model'
-import { useStore, backup, canDeleteTrip, cloud, commit, createTrip, deleteTrip, linkGoogle, restore, retrySync, setProfile, signInGoogle, start } from './store'
-import { Avatar, Brand, Budget, GoogleMark, Sheet, TripHero } from './ui'
+import { useStore, backup, commit, createTrip, deleteTrip, restore, setProfile, shareTrip, signOut, start } from './store'
+import { Avatar, Brand, Budget, Sheet, TripHero } from './ui'
 import { Balances, BudgetScreen, ExpenseScreen, Home, Members, Plan, SettingsView, Trips } from './screens'
-import { ActivityForm, AttachmentButton, ExpenseForm, LocalMemberForm, JoinForm, PaySheet, PaymentProfile, SplitForm, TripForm, type Draft, type PaymentTarget } from './forms'
+import { AccountForm, ActivityForm, AttachmentButton, ExpenseForm, LocalMemberForm, JoinForm, PaySheet, PaymentProfile, ShareTripSheet, SplitForm, TripForm, type Draft, type PaymentTarget } from './forms'
 import { csv, download, pdf } from './exports'
 import { exampleTrip } from './example'
+import { exchangeLink, type Exchange } from './invitations'
 import './styles.css'
 
 const nav = [
@@ -23,7 +24,7 @@ const nav = [
 const pageTitles: Record<string, string> = {
   home: 'Trip dashboard', trips: 'My Trips', create: 'Create Trip', join: 'Join Trip', overview: 'Trip Overview',
   budget: 'Budget & Contributions', expenses: 'Expense List', expense: 'Add Expense', split: 'Automatic Bill Splitting',
-  balances: 'Balances & Settlements', members: 'Members & Invitations', plan: 'Day-wise Itinerary', settings: 'Settings & Backup',
+  balances: 'Balances & Settlements', members: 'Members & Invitations', plan: 'Day-wise Itinerary', settings: 'Settings & Backup', account: 'TourWallet Account',
 }
 type Modal =
   | { type: 'expense'; item: Expense }
@@ -32,13 +33,14 @@ type Modal =
   | { type: 'profile' }
   | { type: 'local-member' }
   | { type: 'quick' }
+  | { type: 'share'; data: Exchange; link: string }
   | { type: 'confirm'; title: string; description: string; action: () => Promise<void>; deleteLabel?: string; success?: string }
 type InstallPrompt = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> }
 const path = (hash: string) => (hash.replace(/^#\/?/, '').split('?')[0] || 'home')
 const go = (next: string) => { location.hash = '/' + next }
 
 function App() {
-  const { ready, trips, profile, online } = useStore()
+  const { ready, trips, profile, account, online } = useStore()
   const [hash, setHash] = useState(() => location.hash)
   const route = path(hash)
   const query = new URLSearchParams(hash.split('?')[1] || '')
@@ -83,7 +85,7 @@ function App() {
   const actorMember = trip?.members.find(item => item.id === actor)
   const organizer = actor === trip?.owner
   const displayName = actorMember?.name || profile.name
-  const showWelcome = route === 'welcome' || (!hash && !trip && !localStorage.getItem('tourwallet-welcomed'))
+  const showWelcome = route === 'welcome' || (!hash && !trip && !account && !localStorage.getItem('tourwallet-welcomed'))
   const view = pageTitles[route] ? route : 'home'
   const title = view === 'create' && organizer && query.has('edit') ? 'Edit Trip' : view === 'expense' && editing ? 'Edit Expense' : pageTitles[view]
   const description = {
@@ -91,6 +93,7 @@ function App() {
     trips: 'Pick a trip, start a new one or join your group.',
     create: 'Set the dates, budget and planned contributions.',
     join: 'Use the invitation your organizer shared with you.',
+    account: 'Sign in with your username and password.',
     overview: trip?.destination, budget: trip?.name, expenses: trip?.name, expense: trip?.name, split: draft?.expense.title,
     balances: trip?.name, members: trip?.name, plan: trip?.name, settings: 'Manage your profile, appearance and trip data.',
   }[view]
@@ -106,6 +109,13 @@ function App() {
       go('home')
     }).finally(() => setLoadingExample(false))
   }
+  const openShare = (id: string) => void run(async () => {
+    const data = await shareTrip(id)
+    const link = await exchangeLink(data)
+    setModal({ type: 'share', data, link })
+  })
+  const joinToken = query.get('share') || ''
+  const returnToJoin = () => go('join' + (joinToken ? '?share=' + encodeURIComponent(joinToken) : ''))
   const addExpense = () => { setEditing(undefined); setDraft(undefined); go('expense') }
   const savedExpense = () => { setEditing(undefined); setDraft(undefined); go('expenses'); notify('Expense saved.') }
   const openExpense = (item: Expense) => setModal({ type: 'expense', item })
@@ -122,7 +132,7 @@ function App() {
     action: () => commit(trip, { type: operation, value: payment.id }),
     })
   }
-  const back: Record<string, string> = { expense: 'expenses', expenses: 'overview', plan: 'overview', create: 'trips', join: 'trips', overview: 'trips', budget: 'overview', split: 'expense', balances: 'overview', members: 'overview', settings: 'home' }
+  const back: Record<string, string> = { expense: 'expenses', expenses: 'overview', plan: 'overview', create: 'trips', join: 'trips', overview: 'trips', budget: 'overview', split: 'expense', balances: 'overview', members: 'overview', settings: 'home', account: query.has('return') ? 'join' + (joinToken ? '?share=' + encodeURIComponent(joinToken) : '') : 'settings' }
   const navActive = view === 'create' ? 'expense' : ['overview', 'budget', 'members', 'join'].includes(view) ? 'trips' : ['balances', 'expense', 'split'].includes(view) ? 'expenses' : view
   const navClick = (id: string) => id === 'expense' ? setModal({ type: 'quick' }) : go(id)
   const enter = (target: string) => { localStorage.setItem('tourwallet-welcomed', '1'); go(target) }
@@ -133,10 +143,9 @@ function App() {
       <h1>Plan trips, share expenses, and travel together.</h1>
       <img className="welcome-art" src={asset('welcome-board')} alt=""/>
       <div className="welcome-perks"><div><span className="tile-icon mint"><Cloud size={21}/></span><span><b>Works offline</b><small>Track your trip anywhere</small></span></div><div><span className="tile-icon mint"><UserRound size={21}/></span><span><b>Guest access</b><small>Start without an account</small></span></div></div>
-      <button className="button primary" onClick={() => enter('home')}>Get Started <ArrowRight size={19}/></button>
-      <button className="button secondary" onClick={() => enter('join')}><QrCode size={19}/> Join with Trip Code <ArrowRight size={17}/></button>
-      {cloud ? <button className="button secondary" onClick={() => void run(trips.length ? linkGoogle : signInGoogle)}><GoogleMark/>{trips.length ? 'Link Google account' : 'Continue with Google'} <small>Optional</small></button> :
-        <button className="button secondary" onClick={explore} disabled={loadingExample}><Compass size={19}/> Explore sample trip</button>}
+      <button className="button primary" onClick={() => enter(account ? 'home' : 'account')}>{account ? 'Open TourWallet' : 'Sign in or create an account'} <ArrowRight size={19}/></button>
+      {!account && <button className="button secondary" onClick={() => enter('home')}><UserRound size={19}/> Continue as guest</button>}
+      <button className="button secondary" onClick={() => enter('join')}><Link2 size={19}/> Join a trip <ArrowRight size={17}/></button>
     </main><div className="toast" role="status">{flash && <span>{flash}</span>}</div>
   </div>
 
@@ -178,7 +187,7 @@ function App() {
           {trip && view === 'plan' && <button className="button primary page-action" onClick={() => openActivity()}><Plus size={19}/> Add item</button>}
           {view === 'overview' && organizer && <button className="button secondary page-action" onClick={() => go('create?edit=1')}>Edit trip</button>}
         </div>
-        {!trip && !['create', 'join', 'settings'].includes(view) && <section className="panel first-trip">
+        {!trip && !['create', 'join', 'settings', 'account'].includes(view) && <section className="panel first-trip">
           <img src={asset('western-ghats', 'webp')} alt=""/>
           <div className="first-trip-copy">
             <h2>No trips yet</h2>
@@ -191,7 +200,10 @@ function App() {
           </div>
         </section>}
         {view === 'create' && <TripForm key={String(query.has('edit'))} trip={query.has('edit') && organizer ? trip : undefined} done={id => { changeTrip(id); notify('Trip saved.') }}/>}
-        {view === 'join' && <JoinForm key={query.get('code')} code={query.get('code') || ''} done={id => { changeTrip(id); notify('You joined the trip.') }}/>}
+        {view === 'join' && <JoinForm key={joinToken} token={joinToken} done={(id, message) => { changeTrip(id); notify(message) }}
+          account={() => go('account?return=join&share=' + encodeURIComponent(joinToken))}/> }
+        {view === 'account' && <AccountForm done={() => query.has('return') ? returnToJoin() : go('home')}
+          guest={() => void run(async () => { await signOut(); if (query.has('return')) returnToJoin(); else go('home') })}/>}
         {trip && <>
         {view === 'home' && <Home trip={trip} actor={actor} navigate={go} openExpense={openExpense} openActivity={openActivity} addExpense={addExpense}/>}
         {view === 'trips' && <Trips trips={trips} active={trip.id} select={changeTrip} create={() => go('create')} join={() => go('join')}/>}
@@ -208,11 +220,11 @@ function App() {
           <div className="form-actions below">
             {organizer && !trip.completed && <button className="button secondary" onClick={() => setModal({ type: 'confirm', title: 'Complete this trip?', description: 'The trip will move to Completed. Your expenses and balances stay available.',
               action: () => commit(trip, { type: 'trip', value: { name: trip.name, destination: trip.destination, start: trip.start, end: trip.end, budget: trip.budget, emergency: trip.emergency, contribution: trip.contribution, image: trip.image, completed: true } }) })}><Check size={17}/> Complete trip</button>}
-            {canDeleteTrip(trip, actor) && <button className="button danger" onClick={() => setModal({
+            <button className="button danger" onClick={() => setModal({
               type: 'confirm', title: 'Delete trip?', deleteLabel: 'Delete trip', success: 'Trip deleted.',
               description: 'Delete “' + trip.name + '” from this device, along with its itinerary, expenses, receipts and payment records? This can’t be undone in the app.',
               action: async () => { await deleteTrip(trip.id); go('trips') },
-            })}><Trash2 size={17}/> Delete trip</button>}
+            })}><Trash2 size={17}/> Delete trip</button>
           </div>
         </>}
         {view === 'budget' && <><BudgetScreen trip={trip} actor={actor} open={openPay}/><button className="button secondary below" onClick={() => go('balances')}><Wallet size={17}/> View payment history & confirmations</button></>}
@@ -220,13 +232,16 @@ function App() {
         {view === 'expense' && <ExpenseForm trip={trip} existing={editing} initial={draft} next={value => { setDraft(value); go('split') }} saved={savedExpense}/>}
         {view === 'split' && (draft ? <SplitForm trip={trip} draft={draft} setDraft={setDraft} saved={savedExpense}/> : <div className="panel simple"><p>Enter an expense to choose how to split it.</p><button className="button primary" onClick={addExpense}>Add expense</button></div>)}
         {view === 'balances' && <Balances trip={trip} actor={actor} open={openPay} review={review}/>}
-        {view === 'members' && <Members trip={trip} actor={actor} profile={() => setModal({ type: 'profile' })} add={() => setModal({ type: 'local-member' })} copy={copy}/>}
+        {view === 'members' && <Members trip={trip} actor={actor} profile={() => setModal({ type: 'profile' })} add={() => setModal({ type: 'local-member' })} share={() => openShare(trip.id)} openReply={() => go('join')}/>}
         {view === 'plan' && <Plan trip={trip} day={Math.min(day, Math.max(1, Math.ceil((Date.parse(trip.end) - Date.parse(trip.start)) / 86400000) + 1))} setDay={setDay} edit={openActivity}
           toggle={item => void run(() => commit(trip, { type: 'activity', value: { ...item, done: !item.done } }), item.done ? 'Activity reopened.' : 'Activity completed.')}/>}
         </>}
         {view === 'settings' && <SettingsView theme={profile.theme} name={profile.name} setTheme={theme => void run(() => setProfile({ theme }))} open={() => go('welcome')}
           localBackup={() => void run(async () => download(new Blob([JSON.stringify(await backup(), null, 2)], { type: 'application/json' }), 'TourWallet-backup.json'))}
-          upload={() => restoreInput.current?.click()} retry={() => void retrySync()} canLink={trips.length > 0} google={() => void run(trips.length ? linkGoogle : signInGoogle)}
+          upload={() => restoreInput.current?.click()} accountAction={() => {
+            if (account) void run(async () => { await signOut(); go('home') }, 'Switched to guest.')
+            else go('account')
+          }}
           pdf={trip && (() => void run(() => pdf(trip)))} csv={trip && (() => csv(trip))} installable={Boolean(installPrompt)}
           install={() => { if (!installPrompt) { notify('Open your browser menu and choose Install app or Add to Home Screen.'); return }
             void run(async () => { await installPrompt.prompt(); await installPrompt.userChoice; setInstallPrompt(undefined) }) }}/>}
@@ -238,6 +253,7 @@ function App() {
       const file = event.target.files?.[0]; event.target.value = ''
       if (file) void run(async () => { const count = await restore(file); notify(count ? 'Backup imported. Trips already on this device were kept.' : 'This backup has no new trips.') })
     }}/>
+    {modal?.type === 'share' && <ShareTripSheet data={modal.data} link={modal.link} close={close} copy={copy}/>}
     {modal?.type === 'quick' && <Sheet title="Add to TourWallet" close={close}><div className="quick-actions">
       {[
         ...(trip ? [

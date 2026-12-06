@@ -14,9 +14,6 @@ export function Avatar({ member, size = 36 }: { member?: Person; size?: number }
 export function Brand() {
   return <span className="brand"><span className="brand-symbol"><img src={asset('logo-mark-128')} alt="" /></span><span>Tour<span>Wallet</span><small>Plan Together. Spend Smarter.</small></span></span>
 }
-export function GoogleMark() {
-  return <span className="google-mark" aria-hidden="true">G</span>
-}
 export function TripHero({ trip, onOpen, variant = 'standard' }: { trip: Trip; onOpen?: () => void; variant?: 'standard' | 'overview' | 'compact' }) {
   const state = status(trip)
   return <section className={'trip-hero trip-hero--' + variant} style={{ backgroundImage: 'linear-gradient(0deg,#062a24 0%,#082b22a8 32%,transparent 76%),url("' + asset(trip.image) + '")' }}>
