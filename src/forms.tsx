@@ -1,8 +1,8 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
-import { ArrowRight, Banknote, Check, Clipboard, Download, ExternalLink, ImageUp, Link2, QrCode, Save, Trash2 } from 'lucide-react'
+import { ArrowRight, Banknote, Check, Clipboard, Download, ExternalLink, ImageUp, Link2, QrCode, Save, Trash2, UsersRound } from 'lucide-react'
 import { asset, categories, days, inr, person, today, toCents, uid, type Activity, type Attachment, type Expense, type Person, type Split, type Trip } from './model'
 import { ledger, paymentLimit, splitAmount } from './finance'
-import { attachmentUrl, commit, createTrip, joinTrip, readAttachment, setProfile, useStore } from './store'
+import { attachmentUrl, cloud, commit, createTrip, joinTrip, readAttachment, setProfile, useStore } from './store'
 import { Avatar, Sheet } from './ui'
 import { download } from './exports'
 
@@ -25,7 +25,7 @@ export function Form({ children, submit, label, icon, className = '' }: { childr
 }
 export function TripForm({ trip, done }: { trip?: Trip; done: (id: string) => void }) {
   const profile = useStore(state => state.profile)
-  return <div className="form-panel panel"><div className="form-banner" style={{ backgroundImage: 'url(' + (trip ? asset(trip.image) : asset('trip-departure', 'webp')) + ')' }}/>
+  return <div className="form-panel panel"><div className="form-banner" style={{ backgroundImage: 'url(' + (trip && trip.image !== 'ooty-banner' ? asset(trip.image) : asset('trip-hills')) + ')' }}/>
   <Form label={trip ? 'Save trip' : 'Create trip'} icon={<Save size={17}/>} submit={async data => {
     const size = Number(data.get('size'))
     const budget = toCents(data.get('budget'))
@@ -40,6 +40,11 @@ export function TripForm({ trip, done }: { trip?: Trip; done: (id: string) => vo
     const display = formValue(data, 'display')
     if (!display) throw new Error('Enter your name.')
     const created: Trip = { ...value, id: uid(), owner: profile.id, code: uid().replaceAll('-', '').slice(0, 12).toUpperCase(), expenses: [], payments: [], plan: [], members: [{ id: profile.id, name: display }] }
+    const travelers = cloud ? [] : formValue(data, 'travelers').split(',').map(name => name.trim()).filter(Boolean)
+    if (travelers.length > 99 || travelers.some(name => name.length > 50)) throw new Error('Enter up to 99 traveler names of at most 50 characters each.')
+    if (new Set([display, ...travelers].map(name => name.toLowerCase())).size !== travelers.length + 1) throw new Error('Use a different name for each traveler.')
+    if (travelers.length && !formValue(data, 'contribution')) created.contribution = Math.ceil(budget / (travelers.length + 1))
+    created.members.push(...travelers.map(name => ({ id: uid(), name })))
     await createTrip(created)
     await setProfile({ name: display })
     done(created.id)
@@ -51,6 +56,7 @@ export function TripForm({ trip, done }: { trip?: Trip; done: (id: string) => vo
     <div className="form-grid"><label>Total budget (₹)<input {...moneyField} name="budget" required min=".01" defaultValue={trip ? trip.budget / 100 : undefined} placeholder="Enter an amount"/></label><label>Emergency reserve (₹)<input {...moneyField} name="emergency" defaultValue={trip ? trip.emergency / 100 : 0}/></label></div>
     <div className="form-grid"><label>Contribution per member (₹)<input {...moneyField} name="contribution" defaultValue={trip ? trip.contribution / 100 : undefined} placeholder={trip ? undefined : 'Auto from budget'}/></label>
     {trip ? <label>Trip cover<select name="image" defaultValue={trip.image}><option value="ooty-banner">Ooty hills</option><option value="goa">Goa coast</option><option value="munnar">Munnar mountains</option></select></label> : <label>Expected travelers<input type="number" name="size" defaultValue="4" min="1" max="100" required/></label>}</div>
+    {!trip && (!cloud) && <label>Other travelers <span className="muted">(optional)</span><textarea name="travelers" maxLength={500} rows={2} placeholder="Enter names separated by commas"/></label>}
     {!trip && <label>Trip cover<select name="image"><option value="ooty-banner">Ooty hills</option><option value="goa">Goa coast</option><option value="munnar">Munnar mountains</option></select></label>}
   </Form></div>
 }
@@ -58,9 +64,9 @@ export function TripForm({ trip, done }: { trip?: Trip; done: (id: string) => vo
 export function JoinForm({ code, done }: { code: string; done: (id: string) => void }) {
   const profile = useStore(state => state.profile)
   const [mode, setMode] = useState<'code' | 'link'>('code')
-  return <div className="form-panel panel"><img className="join-art" src={asset('group-meetup', 'webp')} alt=""/>
+  return <div className="form-panel panel"><img className="join-art" src={asset('join-board')} alt=""/><p className="join-intro">Join an existing trip to plan, share expenses, and travel together.</p>
   <div className="segments join-tabs"><button className={mode === 'code' ? 'selected' : ''} aria-pressed={mode === 'code'} onClick={() => setMode('code')}><QrCode size={16}/> Invite code</button><button className={mode === 'link' ? 'selected' : ''} aria-pressed={mode === 'link'} onClick={() => setMode('link')}><Link2 size={16}/> Invite link</button></div>
-  <Form label="Join trip" icon={<ArrowRight size={17}/>} submit={async data => {
+  <Form label="Join Trip" icon={<ArrowRight size={17}/>} submit={async data => {
     let entered = formValue(data, 'code')
     if (mode === 'link') {
       try { entered = new URLSearchParams(new URL(entered).hash.split('?')[1]).get('code') || '' }
@@ -76,6 +82,7 @@ export function JoinForm({ code, done }: { code: string; done: (id: string) => v
   }}>
     <label>Your name<input name="name" required maxLength={50} defaultValue={profile.name === 'Guest' ? '' : profile.name} placeholder="Your name in the trip"/></label>
     <label>{mode === 'code' ? 'Trip code' : 'Full invite link'}<input key={mode} id="code" name="code" type={mode === 'link' ? 'url' : 'text'} required autoCapitalize="characters" defaultValue={mode === 'code' ? code : ''} placeholder={mode === 'code' ? 'Paste the trip code' : 'https://…'}/></label>
+    <p className="notice"><Link2 size={18}/>{cloud ? 'Join as a guest. A Google account is optional.' : 'Joining across devices requires shared trip setup.'}</p>
   </Form></div>
 }
 
@@ -87,7 +94,7 @@ export function ExpenseForm({ trip, existing, initial, next, saved }: { trip: Tr
   const [payer, setPayer] = useState(initial?.expense.payer || existing?.payer || actor)
   const [receipt, setReceipt] = useState(initial?.expense.receipt || existing?.receipt)
   const editing = initial?.expense || existing
-  return <div className="form-panel panel"><div className="form-banner shorter" style={{ backgroundImage: 'url(' + asset('journey-receipt', 'webp') + ')' }}/>
+  return <div className="form-panel panel"><div className="form-banner shorter" style={{ backgroundImage: 'url(' + asset('expense-hills') + ')' }}/>
   <Form label={kind === 'personal' ? 'Save expense' : 'Choose split'} icon={kind === 'personal' ? <Save size={17}/> : <ArrowRight size={17}/>} submit={async data => {
     const amount = toCents(data.get('amount'))
     const title = formValue(data, 'title')
@@ -110,13 +117,14 @@ export function ExpenseForm({ trip, existing, initial, next, saved }: { trip: Tr
     <label>Expense type<select value={kind} onChange={event => setKind(event.target.value as Expense['kind'])}><option value="shared">Shared · paid by a member</option><option value="fund">Group fund · paid from advances</option><option value="personal">Personal · excluded from trip budget</option></select></label>
     <div className="form-grid"><label>{kind === 'fund' ? 'Recorded by' : 'Paid by'}<select value={payer} onChange={event => setPayer(event.target.value)} disabled={actor !== trip.owner}>{trip.members.map(member => <option key={member.id} value={member.id}>{member.name}</option>)}</select></label>
     <label>Date<input type="date" name="date" required defaultValue={editing?.date || today()}/></label></div>
-    <label>Notes <span className="muted">(optional)</span><textarea name="notes" maxLength={500} defaultValue={editing?.notes} rows={2}/></label>
+    {kind !== 'personal' && <div className="split-form-hint"><UsersRound size={18}/><span><b>Split With</b><small>{initial?.selected.length ?? (editing ? Object.keys(editing.shares).length : trip.members.length)} travelers selected</small></span></div>}
+    <details className="expense-notes" open={editing?.notes ? true : undefined}><summary>Notes (optional)</summary><textarea aria-label="Notes" name="notes" maxLength={500} defaultValue={editing?.notes} rows={2}/></details>
     <label>Receipt <span className="muted">(optional)</span><input type="file" name="receipt" accept="image/png,image/jpeg,image/webp,application/pdf"/></label>
     {receipt && <div className="file-line"><AttachmentButton file={receipt}/><button type="button" className="text-button" onClick={() => setReceipt(undefined)}>Remove receipt</button></div>}
   </Form></div>
 }
 
-const splitNames: Record<Split, string> = { equal: 'Equal', selected: 'Selected members', custom: 'Custom amounts', percentage: 'Percentages' }
+const splitNames: Record<Split, string> = { equal: 'Equal Split', selected: 'Selected', custom: 'Custom Split', percentage: 'Percentages' }
 export function SplitForm({ trip, draft, setDraft, saved }: { trip: Trip; draft: Draft; setDraft: (draft: Draft) => void; saved: () => void }) {
   const { expense, selected, weights } = draft
   const method = expense.method
@@ -124,7 +132,8 @@ export function SplitForm({ trip, draft, setDraft, saved }: { trip: Trip; draft:
   const numeric = Object.fromEntries(ids.map(id => [id, toCents(weights[id] || '')]))
   let preview: Record<string, number> = {}
   try { preview = splitAmount(expense.amount, method, ids, numeric) } catch { /* The form shows input errors on submit. */ }
-  return <div className="form-panel panel">
+  return <div className="form-panel panel split-panel">
+    <div className="form-banner split-banner" style={{ backgroundImage: 'url(' + asset('split-travelers') + ')' }}/>
     <div className="split-overview"><span>Total expense<strong>{inr(expense.amount)}</strong></span><span>{expense.kind === 'fund' ? 'Paid from' : 'Paid by'}<strong>{expense.kind === 'fund' ? 'Group fund' : person(trip, expense.payer)}</strong></span></div>
     <Form label="Save expense" icon={<Save size={17}/>} submit={async () => {
       const shares = splitAmount(expense.amount, method, ids, numeric)
@@ -132,6 +141,7 @@ export function SplitForm({ trip, draft, setDraft, saved }: { trip: Trip; draft:
       saved()
     }}>
       <div className="segments wrap">{Object.entries(splitNames).map(([key, title]) => <button key={key} type="button" aria-pressed={method === key} className={method === key ? 'selected' : ''} onClick={() => setDraft({ ...draft, expense: { ...expense, method: key as Split } })}>{title}</button>)}</div>
+      {method === 'equal' && <p className="notice">Split equally among {ids.length} {ids.length === 1 ? 'member' : 'members'}. {Object.keys(preview).length > 0 && 'Shares are rounded to the nearest paisa.'}</p>}
       <div className="split-rows">{trip.members.map(member => <div className="split-row" key={member.id}><Avatar member={member}/><b>{member.name}</b>
         {method !== 'equal' && <input type="checkbox" aria-label={'Include ' + member.name} checked={selected.includes(member.id)} onChange={event => setDraft({ ...draft, selected: event.target.checked ? [...selected, member.id] : selected.filter(id => id !== member.id) })}/>}
         {ids.includes(member.id) && (method === 'custom' || method === 'percentage')
@@ -160,6 +170,7 @@ export function PaymentProfile({ trip, member, close, done }: { trip: Trip; memb
       if (!name) throw new Error('Enter your display name.')
       const image = await readAttachment(data.get('qr') as File, true) || qr
       await commit(trip, { type: 'profile', value: { ...member, name, upi, qr: image } })
+      if (!trip.example) await setProfile({ name })
       done()
     }}>
       <label>Display name<input name="name" required defaultValue={member.name} maxLength={50}/></label>
@@ -167,6 +178,17 @@ export function PaymentProfile({ trip, member, close, done }: { trip: Trip; memb
       <label><ImageUp size={17}/> Upload UPI QR <span className="muted">(optional)</span><input type="file" accept="image/png,image/jpeg,image/webp" name="qr"/></label>
       {qr && <div className="file-line"><AttachmentButton file={qr}/><button type="button" className="text-button" onClick={() => setQr(undefined)}>Remove QR</button></div>}
     </Form>
+  </Sheet>
+}
+
+export function LocalMemberForm({ trip, close, done }: { trip: Trip; close: () => void; done: () => void }) {
+  return <Sheet title="Add Traveler" description="This traveler can be included in expenses and settlements on this device." close={close}>
+    <Form label="Add traveler" submit={async data => {
+      const name = formValue(data, 'name')
+      if (!name) throw new Error('Enter the traveler’s name.')
+      await commit(trip, { type: 'add_member', value: { id: uid(), name } })
+      done()
+    }}><label>Traveler name<input name="name" maxLength={50} required autoComplete="off"/></label></Form>
   </Sheet>
 }
 

@@ -1,50 +1,54 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { motion, MotionConfig } from 'framer-motion'
-import { ArrowDownLeft, ArrowLeft, ArrowRight, BriefcaseBusiness, CalendarDays, Check, ChevronDown, ClipboardList, CloudOff, Compass, House, Link2, Map, Plus, ReceiptText, Settings, UsersRound, Wallet } from 'lucide-react'
+import { ArrowDownLeft, ArrowLeft, ArrowRight, BriefcaseBusiness, CalendarDays, ChartNoAxesColumnIncreasing, Check, ChevronDown, CirclePlus, ClipboardList, Cloud, CloudOff, Compass, House, Link2, Map, Plus, QrCode, ReceiptText, Settings, UserRound, UsersRound, Wallet } from 'lucide-react'
 import '@fontsource-variable/plus-jakarta-sans'
 import { registerSW } from 'virtual:pwa-register'
 import { asset, inr, person, type Activity, type Expense, type Payment } from './model'
-import { useStore, backup, commit, linkGoogle, restore, retrySync, setProfile, signInGoogle, start } from './store'
-import { Avatar, Brand, Budget, Sheet, StatStrip, TripHero } from './ui'
+import { useStore, backup, cloud, commit, createTrip, linkGoogle, removeExample, restore, retrySync, setProfile, signInGoogle, start } from './store'
+import { Avatar, Brand, Budget, GoogleMark, Sheet, TripHero } from './ui'
 import { Balances, BudgetScreen, ExpenseScreen, Home, Members, Plan, SettingsView, Trips } from './screens'
-import { ActivityForm, AttachmentButton, ExpenseForm, JoinForm, PaySheet, PaymentProfile, SplitForm, TripForm, type Draft, type PaymentTarget } from './forms'
+import { ActivityForm, AttachmentButton, ExpenseForm, LocalMemberForm, JoinForm, PaySheet, PaymentProfile, SplitForm, TripForm, type Draft, type PaymentTarget } from './forms'
 import { csv, download, pdf } from './exports'
+import { exampleTrip } from './example'
 import './styles.css'
 
 const nav = [
   { id: 'home', label: 'Home', icon: House },
   { id: 'trips', label: 'Trips', icon: BriefcaseBusiness },
-  { id: 'expense', label: 'Add', icon: Plus },
-  { id: 'expenses', label: 'Expenses', icon: ReceiptText },
+  { id: 'expense', label: 'Add', icon: CirclePlus },
+  { id: 'expenses', label: 'Expenses', icon: ChartNoAxesColumnIncreasing },
   { id: 'plan', label: 'Plan', icon: Map },
 ]
 const pageTitles: Record<string, string> = {
-  home: 'Trip dashboard', trips: 'My trips', create: 'Create trip', join: 'Join trip', overview: 'Trip overview',
-  budget: 'Budget & contributions', expenses: 'Expenses', expense: 'Add expense', split: 'Split the expense',
-  balances: 'Balances & settlements', members: 'Members & invitations', plan: 'Day-wise itinerary', settings: 'Settings & backup',
+  home: 'Trip dashboard', trips: 'My Trips', create: 'Create Trip', join: 'Join Trip', overview: 'Trip Overview',
+  budget: 'Budget & Contributions', expenses: 'Expense List', expense: 'Add Expense', split: 'Automatic Bill Splitting',
+  balances: 'Balances & Settlements', members: 'Members & Invitations', plan: 'Day-wise Itinerary', settings: 'Settings & Backup',
 }
 type Modal =
   | { type: 'expense'; item: Expense }
   | { type: 'pay'; target: PaymentTarget }
   | { type: 'activity'; item?: Activity }
   | { type: 'profile' }
+  | { type: 'local-member' }
   | { type: 'quick' }
   | { type: 'confirm'; title: string; description: string; action: () => Promise<void> }
 type InstallPrompt = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> }
-const path = () => (location.hash.replace(/^#\/?/, '').split('?')[0] || 'home')
-const params = () => new URLSearchParams(location.hash.split('?')[1] || '')
+const path = (hash: string) => (hash.replace(/^#\/?/, '').split('?')[0] || 'home')
 const go = (next: string) => { location.hash = '/' + next }
 
 function App() {
   const { ready, trips, profile, online } = useStore()
-  const [route, setRoute] = useState(path)
+  const [hash, setHash] = useState(() => location.hash)
+  const route = path(hash)
+  const query = new URLSearchParams(hash.split('?')[1] || '')
   const [modal, setModal] = useState<Modal>()
   const [draft, setDraft] = useState<Draft>()
   const [editing, setEditing] = useState<Expense>()
   const [day, setDay] = useState(1)
   const [flash, setFlash] = useState('')
   const [confirming, setConfirming] = useState(false)
+  const [loadingExample, setLoadingExample] = useState(false)
   const [installPrompt, setInstallPrompt] = useState<InstallPrompt>()
   const [initError, setInitError] = useState('')
   const restoreInput = useRef<HTMLInputElement>(null)
@@ -60,7 +64,7 @@ function App() {
     catch (cause) { notify((cause as { message?: string })?.message || 'Could not complete the action.') }
   }
   useEffect(() => {
-    const changed = () => { setRoute(path()); setModal(undefined); window.scrollTo({ top: 0 }) }
+    const changed = () => { setHash(location.hash); setModal(undefined); window.scrollTo({ top: 0 }) }
     const install = (event: Event) => { event.preventDefault(); setInstallPrompt(event as InstallPrompt) }
     window.addEventListener('hashchange', changed)
     window.addEventListener('beforeinstallprompt', install)
@@ -71,12 +75,17 @@ function App() {
   useEffect(() => { setDay(1); setEditing(undefined); setDraft(undefined) }, [trip?.id])
   useEffect(() => { document.title = route === 'home' ? 'TourWallet — Plan Together. Spend Smarter.' : (pageTitles[route] || 'Welcome') + ' · TourWallet' }, [route])
 
-  if (!ready) return <div className="onboarding splash" style={{ backgroundImage: 'url(' + asset('western-ghats', 'webp') + ')' }}><div><Brand/>{initError ? <p className="error">{initError}</p> : <div className="loader" aria-label="Loading TourWallet" role="status"/>}</div></div>
+  if (!ready) return <div className="onboarding splash">
+    <div className="splash-brand"><Brand/></div><img className="splash-landscape" src={asset('welcome-landscape')} alt=""/>
+    <div className="splash-status">{initError ? <p className="error">{initError}</p> : <div role="status"><div className="loader"/>Loading TourWallet…</div>}</div>
+  </div>
   const actor = profile.id
   const actorMember = trip?.members.find(item => item.id === actor)
   const organizer = actor === trip?.owner
+  const displayName = actorMember?.name || profile.name
+  const showWelcome = route === 'welcome' || (!hash && !trip && !localStorage.getItem('tourwallet-welcomed'))
   const view = pageTitles[route] ? route : 'home'
-  const title = view === 'create' && organizer && params().has('edit') ? 'Edit trip' : view === 'expense' && editing ? 'Edit expense' : pageTitles[view]
+  const title = view === 'create' && organizer && query.has('edit') ? 'Edit Trip' : view === 'expense' && editing ? 'Edit Expense' : pageTitles[view]
   const description = {
     home: trip ? 'Hi, ' + profile.name + '. Here’s what’s happening with your trip.' : undefined,
     trips: 'Pick a trip, start a new one or join your group.',
@@ -86,6 +95,17 @@ function App() {
     balances: trip?.name, members: trip?.name, plan: trip?.name, settings: 'Manage your profile, appearance and trip data.',
   }[view]
   const changeTrip = (id: string, next = 'overview') => void run(async () => { await setProfile({ active: id }); go(next) })
+  const explore = () => {
+    if (loadingExample) return
+    setLoadingExample(true)
+    void run(async () => {
+      const existing = trips.find(item => item.example)
+      const sample = existing || exampleTrip(actor)
+      if (existing) await setProfile({ active: existing.id })
+      else await createTrip(sample)
+      go('home')
+    }).finally(() => setLoadingExample(false))
+  }
   const addExpense = () => { setEditing(undefined); setDraft(undefined); go('expense') }
   const savedExpense = () => { setEditing(undefined); setDraft(undefined); go('expenses'); notify('Expense saved.') }
   const openExpense = (item: Expense) => setModal({ type: 'expense', item })
@@ -102,17 +122,25 @@ function App() {
     action: () => commit(trip, { type: operation, value: payment.id }),
     })
   }
-  const back: Record<string, string> = { create: 'trips', join: 'trips', overview: 'trips', budget: 'overview', split: 'expense', balances: 'overview', members: 'overview', settings: 'home' }
-  const navActive = ['overview', 'budget', 'members', 'create', 'join'].includes(view) ? 'trips' : ['balances', 'split'].includes(view) ? 'expenses' : view
+  const back: Record<string, string> = { expense: 'expenses', expenses: 'overview', plan: 'overview', create: 'trips', join: 'trips', overview: 'trips', budget: 'overview', split: 'expense', balances: 'overview', members: 'overview', settings: 'home' }
+  const navActive = view === 'create' ? 'expense' : ['overview', 'budget', 'members', 'join'].includes(view) ? 'trips' : ['balances', 'expense', 'split'].includes(view) ? 'expenses' : view
   const navClick = (id: string) => id === 'expense' ? setModal({ type: 'quick' }) : go(id)
+  const enter = (target: string) => { localStorage.setItem('tourwallet-welcomed', '1'); go(target) }
 
-  if (route === 'welcome') return <div className="welcome-shell"><div className="welcome-visual"><Brand/><img src={asset('travel-kit', 'webp')} alt=""/></div>
-    <div className="welcome-copy"><h1>Plan trips, share expenses, and travel together.</h1><p>Keep the itinerary, budget and group expenses in one place. Start as a guest and take your trip offline.</p>
-      <button className="button primary" onClick={() => go('create')}><Plus size={19}/> Create a trip</button><button className="button secondary" onClick={() => go('join')}><Link2 size={18}/> Join with an invitation</button>
-      <button className="button secondary" onClick={() => void run(trips.length ? linkGoogle : signInGoogle)}>{trips.length ? 'Link Google account' : 'Sign in with Google'} · Optional</button><button className="text-button" onClick={() => go('home')}>Open trip dashboard <ArrowRight size={16}/></button>
-    </div><div className="toast" role="status">{flash && <span>{flash}</span>}</div></div>
+  if (showWelcome) return <div className="welcome-shell">
+    <div className="welcome-visual" style={{ backgroundImage: 'linear-gradient(#e2f5efbb,#d9f6e756),url(' + asset('welcome-landscape') + ')' }}><Brand/></div>
+    <main className="welcome-copy">
+      <h1>Plan trips, share expenses, and travel together.</h1>
+      <img className="welcome-art" src={asset('welcome-board')} alt=""/>
+      <div className="welcome-perks"><div><span className="tile-icon mint"><Cloud size={21}/></span><span><b>Works offline</b><small>Track your trip anywhere</small></span></div><div><span className="tile-icon mint"><UserRound size={21}/></span><span><b>Guest access</b><small>Start without an account</small></span></div></div>
+      <button className="button primary" onClick={() => enter('home')}>Get Started <ArrowRight size={19}/></button>
+      <button className="button secondary" onClick={() => enter('join')}><QrCode size={19}/> Join with Trip Code <ArrowRight size={17}/></button>
+      {cloud ? <button className="button secondary" onClick={() => void run(trips.length ? linkGoogle : signInGoogle)}><GoogleMark/>{trips.length ? 'Link Google account' : 'Continue with Google'} <small>Optional</small></button> :
+        <button className="button secondary" onClick={explore} disabled={loadingExample}><Compass size={19}/> Explore sample trip</button>}
+    </main><div className="toast" role="status">{flash && <span>{flash}</span>}</div>
+  </div>
 
-  return <div className="shell">
+  return <div className={'shell view-' + view}>
     <aside className="sidebar">
       <button className="brand-button" onClick={() => go('home')} aria-label="TourWallet home"><Brand/></button>
       <div className="sidebar-main"><p className="nav-caption">Workspace</p>
@@ -127,17 +155,23 @@ function App() {
     </aside>
     <div className="workspace">
       <header className="topbar"><div className="top-inner">
-        <button className="mobile-brand brand-button" onClick={() => go('home')} aria-label="TourWallet home"><Brand/></button>
+        {view === 'home' ? <div className="mobile-header mobile-greeting">
+          <img src={asset(trip?.image || 'ooty-banner')} alt=""/><div><h1>Hi, {displayName === 'Guest' ? 'traveler' : displayName} <span aria-hidden="true">👋</span></h1><p>Ready for your next adventure?</p></div>
+        </div> : <div className="mobile-header mobile-title">
+          {back[view] ? <button className="icon-button" onClick={() => go(back[view])} aria-label="Back"><ArrowLeft size={20}/></button> : <span/>}
+          <h1>{title}</h1>
+        </div>}
         <div className="breadcrumb"><button onClick={() => go('home')}>Workspace</button><span>/</span><b>{view === 'home' ? 'Overview' : title}</b></div>
         <div className="top-actions">{!online && <span className="offline-chip"><CloudOff size={15}/> Offline</span>}
           <button className="button secondary small top-join" onClick={() => go('join')}><Link2 size={16}/> Join trip</button>
           <button className="button primary small top-create" onClick={() => go('create')}><Plus size={17}/> New trip</button>
-          <button className="icon-button top-profile" onClick={() => go('settings')} aria-label="Settings"><Settings size={21}/></button>
+          {view === 'overview' && organizer ? <button className="icon-button top-profile" onClick={() => go('create?edit=1')} aria-label="Edit trip"><Settings size={20}/></button> :
+            view !== 'settings' && <button className="icon-button top-profile" onClick={() => go('settings')} aria-label="Settings"><Settings size={20}/></button>}
         </div>
       </div></header>
       <main className="content" id="main">
         <MotionConfig reducedMotion="user"><motion.div key={view} className="page" initial={{ opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: .2 }}>
-        <div className="page-head">
+        <div className="page-head desktop-page-head">
           <div>{back[view] && <button className="back-button" onClick={() => go(back[view])}><ArrowLeft size={16}/> Back</button>}<h1>{title}</h1>{description && <p>{description}</p>}</div>
           {trip && (view === 'home' || view === 'expenses') ? <button className="button primary page-action" onClick={addExpense}><Plus size={19}/><span>Add expense</span></button> : null}
           {trip && view === 'trips' && <button className="button primary page-action" onClick={() => go('create')}><Plus size={19}/> New trip</button>}
@@ -153,30 +187,34 @@ function App() {
               <button className="button primary" onClick={() => go('create')}><Plus size={18}/> Create a trip</button>
               <button className="button secondary" onClick={() => go('join')}><Link2 size={17}/> Join a trip</button>
             </div>
+            {view === 'home' && <button className="text-button example-button" onClick={explore} disabled={loadingExample}>Explore sample trip <ArrowRight size={16}/></button>}
           </div>
         </section>}
-        {view === 'create' && <TripForm key={String(params().has('edit'))} trip={params().has('edit') && organizer ? trip : undefined} done={id => { changeTrip(id); notify('Trip saved.') }}/>}
-        {view === 'join' && <JoinForm code={params().get('code') || ''} done={id => { changeTrip(id); notify('You joined the trip.') }}/>}
+        {view === 'create' && <TripForm key={String(query.has('edit'))} trip={query.has('edit') && organizer ? trip : undefined} done={id => { changeTrip(id); notify('Trip saved.') }}/>}
+        {view === 'join' && <JoinForm key={query.get('code')} code={query.get('code') || ''} done={id => { changeTrip(id); notify('You joined the trip.') }}/>}
         {trip && <>
-        {view === 'home' && <Home trip={trip} actor={actor} navigate={go} openExpense={openExpense} openActivity={openActivity}/>}
-        {view === 'trips' && <Trips trips={trips} active={trip.id} select={changeTrip}/>}
+        {view === 'home' && <Home trip={trip} actor={actor} navigate={go} openExpense={openExpense} openActivity={openActivity} addExpense={addExpense}/>}
+        {view === 'trips' && <Trips trips={trips} active={trip.id} select={changeTrip} create={() => go('create')} join={() => go('join')}/>}
         {view === 'overview' && <>
-          <div className="dashboard-top"><TripHero trip={trip}/><Budget trip={trip} onOpen={() => go('budget')}/></div>
-          <StatStrip trip={trip} actor={actor} onBalances={() => go('balances')} onBudget={() => go('budget')}/>
-          <h2 className="tools-heading">{'Trip tools'}</h2>
+          <div className="overview-summary"><TripHero trip={trip} variant="overview"/>
+            <div className="panel overview-dates"><CalendarDays size={21}/><b>{new Date(trip.start + 'T12:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })} – {new Date(trip.end + 'T12:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</b></div>
+            <Budget trip={trip} variant="overview" onOpen={() => go('budget')}/>
+          </div>
+          <h2 className="tools-heading">Quick Shortcuts</h2>
           <div className="overview-links">{[
             { id: 'expenses', name: 'Expenses', icon: ReceiptText }, { id: 'plan', name: 'Itinerary', icon: CalendarDays },
             { id: 'members', name: 'Members', icon: UsersRound }, { id: 'balances', name: 'Settlements', icon: Wallet },
           ].map(({ id, name, icon: Icon }) => <button className="panel" key={id} onClick={() => go(id)}><span className="tile-icon mint"><Icon size={19}/></span>{name}<ArrowRight size={16}/></button>)}</div>
+          {trip.example && <button className="button secondary below" onClick={() => setModal({ type: 'confirm', title: 'Remove sample trip?', description: 'The sample and any edits to it will be removed from this device.', action: async () => { await removeExample(trip); go('home') } })}>Remove sample trip</button>}
           {organizer && !trip.completed && <button className="button secondary below" onClick={() => setModal({ type: 'confirm', title: 'Complete this trip?', description: 'The trip will move to Completed. Your expenses and balances stay available.',
             action: () => commit(trip, { type: 'trip', value: { name: trip.name, destination: trip.destination, start: trip.start, end: trip.end, budget: trip.budget, emergency: trip.emergency, contribution: trip.contribution, image: trip.image, completed: true } }) })}><Check size={17}/> Complete trip</button>}
         </>}
         {view === 'budget' && <><BudgetScreen trip={trip} actor={actor} open={openPay}/><button className="button secondary below" onClick={() => go('balances')}><Wallet size={17}/> View payment history & confirmations</button></>}
-        {view === 'expenses' && <ExpenseScreen trip={trip} open={openExpense}/>}
+        {view === 'expenses' && <ExpenseScreen trip={trip} open={openExpense} add={addExpense}/>}
         {view === 'expense' && <ExpenseForm trip={trip} existing={editing} initial={draft} next={value => { setDraft(value); go('split') }} saved={savedExpense}/>}
         {view === 'split' && (draft ? <SplitForm trip={trip} draft={draft} setDraft={setDraft} saved={savedExpense}/> : <div className="panel simple"><p>Enter an expense to choose how to split it.</p><button className="button primary" onClick={addExpense}>Add expense</button></div>)}
         {view === 'balances' && <Balances trip={trip} actor={actor} open={openPay} review={review}/>}
-        {view === 'members' && <Members trip={trip} actor={actor} profile={() => setModal({ type: 'profile' })} copy={copy}/>}
+        {view === 'members' && <Members trip={trip} actor={actor} profile={() => setModal({ type: 'profile' })} add={() => setModal({ type: 'local-member' })} copy={copy}/>}
         {view === 'plan' && <Plan trip={trip} day={Math.min(day, Math.max(1, Math.ceil((Date.parse(trip.end) - Date.parse(trip.start)) / 86400000) + 1))} setDay={setDay} edit={openActivity}
           toggle={item => void run(() => commit(trip, { type: 'activity', value: { ...item, done: !item.done } }), item.done ? 'Activity reopened.' : 'Activity completed.')}/>}
         </>}
@@ -206,6 +244,7 @@ function App() {
     {trip && <>
     {modal?.type === 'pay' && <PaySheet trip={trip} target={modal.target} close={close} done={() => { close(); notify('Payment recorded.') }} copy={copy}/>}
     {modal?.type === 'profile' && actorMember && <PaymentProfile trip={trip} member={actorMember} close={close} done={() => { close(); notify('Payment profile saved.') }}/>}
+    {modal?.type === 'local-member' && <LocalMemberForm trip={trip} close={close} done={() => { close(); notify('Traveler added.') }}/> }
     {modal?.type === 'activity' && <ActivityForm trip={trip} current={modal.item} day={day} close={close} done={() => { close(); notify('Itinerary saved.') }}
       remove={() => { const item = modal.item; if (item) setModal({ type: 'confirm', title: 'Delete itinerary item?', description: item.title, action: () => commit(trip, { type: 'delete_activity', value: item.id }) }) }}/>}
     {modal?.type === 'expense' && <Sheet title={modal.item.title} description={modal.item.category + ' · ' + modal.item.date} close={close}>

@@ -17,6 +17,7 @@ export type Trip = {
   id: string; name: string; destination: string; start: string; end: string; budget: number; emergency: number
   contribution: number; owner: string; members: Person[]; code: string; completed: boolean; image: string
   expenses: Expense[]; payments: Payment[]; plan: Activity[]
+  localOnly?: boolean; example?: boolean
 }
 export const asset = (name: string, format = 'png') => import.meta.env.BASE_URL + 'art/' + name + '.' + format
 export const uid = () => crypto.randomUUID()
@@ -35,5 +36,8 @@ export function status(trip: Trip) {
   return 'Ongoing'
 }
 export const inr = (amount: number) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2, minimumFractionDigits: amount % 100 ? 2 : 0 }).format(amount / 100)
-export const tripDays = (trip: Trip) => days(trip) + (days(trip) === 1 ? ' day' : ' days')
+export const tripDays = (trip: Trip) => {
+  const span = days(trip)
+  return span === 1 ? '1 day' : span + ' days ' + (span - 1) + (span === 2 ? ' night' : ' nights')
+}
 export const person = (trip: Trip, id: string) => trip.members.find(member => member.id === id)?.name || 'Member'

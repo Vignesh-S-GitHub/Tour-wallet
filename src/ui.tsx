@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
-import { ArrowDownLeft, ArrowRight, ArrowUpRight, BedDouble, CalendarDays, CarFront, ChevronRight, CircleHelp, Coffee, Compass, IndianRupee, MapPin, ShoppingBag, UsersRound, Wallet, X } from 'lucide-react'
+import { ArrowDownLeft, ArrowRight, ArrowUpRight, BedDouble, CalendarDays, CarFront, ChevronRight, CircleHelp, Coffee, Compass, IndianRupee, MapPin, Plane, ShoppingBag, UsersRound, Wallet, X } from 'lucide-react'
 import { asset, dateText, inr, status, tripDays, type Category, type Expense, type Person, type Trip } from './model'
 import { ledger } from './finance'
 
@@ -14,13 +14,20 @@ export function Avatar({ member, size = 36 }: { member?: Person; size?: number }
 export function Brand() {
   return <span className="brand"><span className="brand-symbol"><img src={asset('logo-mark-128')} alt="" /></span><span>Tour<span>Wallet</span><small>Plan Together. Spend Smarter.</small></span></span>
 }
-export function TripHero({ trip, onOpen }: { trip: Trip; onOpen?: () => void }) {
-  return <section className="trip-hero" style={{ backgroundImage: 'linear-gradient(0deg,rgba(7,38,32,.96),rgba(7,38,32,.10) 64%,transparent),url("' + asset(trip.image) + '")' }}>
-    <div className="hero-top"><span className="hero-status"><span/>{status(trip)}</span></div>
+export function GoogleMark() {
+  return <span className="google-mark" aria-hidden="true">G</span>
+}
+export function TripHero({ trip, onOpen, variant = 'standard' }: { trip: Trip; onOpen?: () => void; variant?: 'standard' | 'overview' | 'compact' }) {
+  const state = status(trip)
+  return <section className={'trip-hero trip-hero--' + variant} style={{ backgroundImage: 'linear-gradient(0deg,#062a24 0%,#082b22a8 32%,transparent 76%),url("' + asset(trip.image) + '")' }}>
     <div className="hero-footer">
-      <div><div className="hero-location"><MapPin size={14}/>{trip.destination}</div><h2>{trip.name}</h2>
-      <div className="hero-meta"><span><CalendarDays size={15}/>{dateText(trip.start)} – {dateText(trip.end)}</span><span><UsersRound size={16}/>{trip.members.length} members</span><span>{tripDays(trip)}</span></div></div>
-      {onOpen && <button type="button" className="hero-button" onClick={onOpen} aria-label="Open trip overview"><ArrowUpRight size={23}/></button>}
+      <div>
+        {variant !== 'compact' && (trip.example || state === 'Ongoing') && <span className="hero-active"><Plane size={13}/>{trip.example ? 'Sample trip' : 'Active trip'}</span>}
+        <h2>{trip.name}</h2>
+        <div className="hero-meta"><span><UsersRound size={16}/>{trip.members.length} members</span><span><CalendarDays size={15}/>{tripDays(trip)}</span><span className="hero-location"><MapPin size={14}/>{trip.destination}</span></div>
+      </div>
+      {onOpen && <button type="button" className="hero-button" onClick={onOpen} aria-label="Open trip overview"><ArrowRight size={19}/></button>}
+      <span className="hero-status">{state}</span>
     </div>
   </section>
 }
@@ -28,14 +35,21 @@ export function Progress({ value, label }: { value: number; label: string }) {
   const safe = Math.max(0, Math.min(100, value))
   return <div className="progress-track" role="progressbar" aria-label={label} aria-valuenow={Math.round(safe)}><span style={{ transform: 'scaleX(' + safe / 100 + ')' }}/></div>
 }
-export function Budget({ trip, onOpen }: { trip: Trip; onOpen?: () => void }) {
+export function Budget({ trip, onOpen, variant = 'home' }: { trip: Trip; onOpen?: () => void; variant?: 'home' | 'detail' | 'overview' }) {
   const book = ledger(trip)
   const pct = trip.budget ? Math.round(book.spent * 100 / trip.budget) : 0
-  return <section className="panel budget-panel">
-    <div className="budget-heading"><span className="tile-icon mint"><Wallet size={20}/></span><div><h3>Trip budget</h3><p>{pct > 100 ? 'Over budget' : 'Remaining budget'}</p></div></div>
-    <strong className="budget-number">{inr(book.remaining)}</strong>
-    <div className="budget-detail"><div><span>Total budget</span><b>{inr(trip.budget)}</b></div><div><span>Spent</span><b>{inr(book.spent)}</b></div></div>
-    <div className="meter"><Progress value={pct} label="Budget used"/><span>{pct}% used</span></div>
+  const remainingLabel = book.remaining < 0 ? 'Over budget' : 'Remaining'
+  if (variant === 'overview') return <button className="budget-callout panel" type="button" onClick={onOpen}>
+    <Wallet size={31}/><span><small>{book.remaining < 0 ? 'Over budget' : 'Remaining budget'}</small><strong>{inr(Math.abs(book.remaining))}</strong></span><ChevronRight size={21}/>
+  </button>
+  const amounts = [
+    { label: remainingLabel, amount: Math.abs(book.remaining), key: 'remaining' },
+    { label: 'Spent', amount: book.spent, key: 'spent' },
+    { label: 'Total budget', amount: trip.budget, key: 'total' },
+  ]
+  return <section className={'panel budget-panel budget-panel--' + variant} aria-label="Trip budget">
+    <div className="budget-amounts">{(variant === 'home' ? amounts : [...amounts].reverse()).map(({ label, amount, key }) => <div key={key} className={'budget-cell ' + key}><span>{label}</span><strong>{inr(amount)}</strong></div>)}</div>
+    <div className="meter"><Progress value={pct} label="Budget used"/><span>{pct}%</span></div>
     {onOpen && <button className="text-button budget-link" onClick={onOpen}>Budget & contributions <ArrowRight size={16}/></button>}
   </section>
 }
@@ -44,8 +58,8 @@ export function StatStrip({ trip, actor, onBalances, onBudget }: { trip: Trip; a
   const net = book.net[actor] || 0
   return <div className="stat-strip">
     <button onClick={onBalances}><span className="tile-icon mint">{net < 0 ? <ArrowUpRight size={19}/> : <ArrowDownLeft size={19}/>}</span><span><small>{net < 0 ? 'You owe' : 'You’ll receive'}</small><b>{inr(Math.abs(net))}</b></span><ChevronRight className="stat-arrow" size={16}/></button>
-    <button onClick={onBalances}><span className="tile-icon sky"><UsersRound size={19}/></span><span><small>Your expense share</small><b>{inr(book.shares[actor] || 0)}</b></span><ChevronRight className="stat-arrow" size={16}/></button>
-    <button onClick={onBudget}><span className="tile-icon sand"><IndianRupee size={19}/></span><span><small>Contributions collected</small><b>{inr(book.totalCollected)}</b></span><ChevronRight className="stat-arrow" size={16}/></button>
+    <button onClick={onBalances}><span className="tile-icon sky"><UsersRound size={19}/></span><span><small>Your share</small><b>{inr(book.shares[actor] || 0)}</b></span><ChevronRight className="stat-arrow" size={16}/></button>
+    <button className="stat-contributions" onClick={onBudget}><span className="tile-icon sand"><IndianRupee size={19}/></span><span><small>Contributions collected</small><b>{inr(book.totalCollected)}</b></span><ChevronRight className="stat-arrow" size={16}/></button>
   </div>
 }
 export function ExpenseRows({ expenses, trip, onClick }: { expenses: Expense[]; trip: Trip; onClick: (expense: Expense) => void }) {

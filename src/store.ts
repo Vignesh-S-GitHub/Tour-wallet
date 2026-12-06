@@ -13,6 +13,7 @@ type Action =
   | { type: 'activity'; value: Activity }
   | { type: 'delete_activity'; value: string }
   | { type: 'profile'; value: Person }
+  | { type: 'add_member'; value: Person }
   | { type: 'report'; value: Payment }
   | { type: 'confirm'; value: string }
   | { type: 'withdraw'; value: string }
@@ -54,6 +55,7 @@ function update(trip: Trip, action: Action): Trip {
     case 'delete_expense': return { ...trip, expenses: trip.expenses.filter(item => item.id !== action.value) }
     case 'activity': return { ...trip, plan: upsert(trip.plan, action.value) }
     case 'delete_activity': return { ...trip, plan: trip.plan.filter(item => item.id !== action.value) }
+    case 'add_member':
     case 'profile': return { ...trip, members: upsert(trip.members, action.value) }
     case 'report': return { ...trip, payments: upsert(trip.payments, action.value) }
     case 'confirm': return { ...trip, payments: trip.payments.map(item => item.id === action.value ? { ...item, status: 'confirmed' } : item) }
@@ -64,6 +66,11 @@ function update(trip: Trip, action: Action): Trip {
 function validate(trip: Trip, actor: string, action: Action) {
   if (!trip.members.some(member => member.id === actor)) throw new Error('Join this trip to make changes.')
   if (action.type === 'trip' && actor !== trip.owner) throw new Error('Only the organizer can edit the trip.')
+  if (action.type === 'add_member') {
+    if ((cloud && !trip.localOnly) || actor !== trip.owner) throw new Error('Members join shared trips using an invitation.')
+    if (trip.members.length >= 100) throw new Error('A trip can include up to 100 travelers.')
+    if (trip.members.some(member => member.name.toLowerCase() === action.value.name.toLowerCase())) throw new Error('That name is already on the trip.')
+  }
   if (action.type === 'profile' && actor !== action.value.id) throw new Error('You can edit your own payment profile.')
   if (action.type === 'expense' || action.type === 'delete_expense') {
     const old = trip.expenses.find(item => item.id === (action.type === 'expense' ? action.value.id : action.value))
@@ -117,7 +124,7 @@ export async function commit(trip: Trip, action: Action) {
     const latest = await db.trips.get(trip.id) || trip
     validate(latest, actor, action)
     await db.trips.put(update(latest, action))
-    if (cloud) {
+    if (cloud && !latest.localOnly) {
       const prior = await db.outbox.orderBy('order').last()
       await db.outbox.put({ id: uid(), trip: trip.id, actor, action, order: Math.max(Date.now(), (prior?.order || 0) + 1) })
     }
@@ -126,8 +133,14 @@ export async function commit(trip: Trip, action: Action) {
   void synchronize()
 }
 export async function createTrip(trip: Trip) {
-  await commit(trip, { type: 'create', value: trip })
+  const value = cloud ? trip : { ...trip, localOnly: true }
+  await commit(value, { type: 'create', value })
   await setProfile({ active: trip.id })
+}
+export async function removeExample(trip: Trip) {
+  if (!trip.example || !trip.localOnly) return
+  await db.trips.delete(trip.id)
+  await refresh()
 }
 function rekey(trip: Trip, old: string, next: string): Trip {
   const id = (value: string) => value === old ? next : value
@@ -244,7 +257,7 @@ window.addEventListener('offline', () => useStore.setState({ online: false }))
 export const retrySync = synchronize
 export async function joinTrip(code: string, name: string) {
   const local = (await db.trips.toArray()).find(trip => trip.code === code)
-  if (local) return local.id
+  if (local && local.members.some(member => member.id === useStore.getState().profile.id)) return local.id
   const client = cloud
   if (!client || !navigator.onLine) throw new Error('Joining a shared trip requires internet access and a configured Supabase project.')
   const remoteId = await authenticate()
@@ -299,7 +312,15 @@ export async function restore(file: File) {
       !Number.isSafeInteger(trip.budget) || !trip.members.some(member => member.id === data.owner))) throw new Error('Choose a valid TourWallet JSON backup.')
   const profile = useStore.getState().profile
   const copies = data.trips.filter(trip => !isLegacyDemo(trip)).map(trip => rekey(trip, data.owner, profile.id))
-  for (const trip of copies) if (!await db.trips.get(trip.id)) await db.trips.put(trip)
+  const imported = await db.transaction('rw', db.trips, async () => {
+    let count = 0
+    for (const trip of copies) {
+      if (await db.trips.get(trip.id)) continue
+      await db.trips.add(trip)
+      count++
+    }
+    return count
+  })
   await refresh()
-  return copies.length
+  return imported
 }
