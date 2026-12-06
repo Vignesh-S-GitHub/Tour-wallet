@@ -1,7 +1,8 @@
 import Dexie, { type Table } from 'dexie'
 import { create } from 'zustand'
 import { checkPassword, normalizeUsername, passwordAccount, type Account } from './accounts'
-import { inviteFor, replyFor, type Exchange } from './invitations'
+import { inviteFor, mergeRoster, replyFor, type Exchange } from './invitations'
+import { closeLiveRoster, fetchRoster, joinLiveRoster, newLiveRoster, publishRoster } from './live-roster'
 import { paymentLimit } from './finance'
 import { type Activity, type Attachment, type Expense, type Payment, type Person, type Trip, uid } from './model'
 
@@ -168,6 +169,15 @@ export async function signOut() {
 
 export async function commit(trip: Trip, action: Action) {
   const workspace = useStore.getState().profile.id
+  if (action.type === 'add_member') {
+    const latest = await db.workspaceTrips.get([workspace, trip.id])
+    if (latest?.liveRoster?.published) {
+      validate(latest, workspace, action)
+      const members = await joinLiveRoster(latest.liveRoster.code, action.value)
+      await saveRoster(workspace, trip.id, latest.liveRoster.code, members)
+      return
+    }
+  }
   await db.transaction('rw', db.workspaceTrips, async () => {
     const current = await db.workspaceTrips.get([workspace, trip.id])
     if (!current && action.type !== 'create') throw new Error('This trip is no longer available.')
@@ -186,6 +196,10 @@ export async function createTrip(trip: Trip) {
 export async function deleteTrip(id: string) {
   const { account, profile } = useStore.getState()
   const key = account ? accountKey(account.id) : guestKey
+  const entry = await db.workspaceTrips.get([profile.id, id])
+  if (entry?.owner === profile.id && entry.liveRoster?.published && entry.liveRoster.ownerToken) {
+    await closeLiveRoster(entry.liveRoster)
+  }
   const active = await db.transaction('rw', db.workspaceTrips, db.settings, async () => {
     await db.workspaceTrips.delete([profile.id, id])
     const saved = await db.settings.get(key)
@@ -218,39 +232,82 @@ export async function shareTrip(id: string): Promise<Exchange> {
   })
 }
 
+export async function publishTrip(id: string, data: Extract<Exchange, { kind: 'invite' }>) {
+  const workspace = useStore.getState().profile.id
+  const room = await db.transaction('rw', db.workspaceTrips, async () => {
+    const trip = await db.workspaceTrips.get([workspace, id])
+    if (!trip || trip.owner !== workspace || trip.completed) throw new Error('Only the organizer of an open trip can share it.')
+    if (trip.liveRoster?.ownerToken) return trip.liveRoster
+    const liveRoster = newLiveRoster()
+    await db.workspaceTrips.update([workspace, id], { liveRoster })
+    return liveRoster
+  })
+  const members = await publishRoster(room, JSON.stringify(data), data.trip.owner, data.trip.members)
+  await db.transaction('rw', db.workspaceTrips, async () => {
+    const current = await db.workspaceTrips.get([workspace, id])
+    if (!current || current.liveRoster?.code !== room.code) return
+    await db.workspaceTrips.update([workspace, id], { liveRoster: { ...room, published: true }, members: mergeRoster(current.members, members) })
+  })
+  await refresh(workspace)
+  return room.code
+}
+
+async function saveRoster(workspace: string, id: string, code: string, members: Person[]) {
+  const changed = await db.transaction('rw', db.workspaceTrips, async () => {
+    const trip = await db.workspaceTrips.get([workspace, id])
+    if (trip?.liveRoster?.code !== code) return false
+    const merged = mergeRoster(trip.members, members)
+    if (merged.length === trip.members.length) return false
+    await db.workspaceTrips.update([workspace, id], { members: merged })
+    return true
+  })
+  if (changed) await refresh(workspace)
+}
+export async function syncTripMembers(workspace: string, id: string, code: string) {
+  await saveRoster(workspace, id, code, await fetchRoster(code))
+}
+
+function verifyInvitation(existing: Trip, invitation: Extract<Exchange, { kind: 'invite' }>, workspace: string) {
+  if (existing.owner !== invitation.trip.owner || (existing.owner !== workspace && existing.shareKey !== invitation.key)) {
+    throw new Error('This invitation does not match the trip on your device.')
+  }
+  if (existing.liveRoster?.published && invitation.liveCode && existing.liveRoster.code !== invitation.liveCode) {
+    throw new Error('This trip already uses a different shared invitation.')
+  }
+}
+
 export async function joinTrip(exchange: Extract<Exchange, { kind: 'invite' }>, name: string) {
   const workspace = useStore.getState().profile.id
   const source = exchange.trip
-  const id = await db.transaction('rw', db.workspaceTrips, async () => {
-    const existing = await db.workspaceTrips.get([workspace, source.id])
-    if (existing) {
-      if (existing.owner !== workspace && existing.shareKey !== exchange.key) throw new Error('This invitation does not match the trip on your device.')
-      return existing.id
-    }
-    if (source.completed) throw new Error('This trip is complete.')
-    if (source.members.length >= 100 && !source.members.some(member => member.id === workspace)) throw new Error('This trip is full.')
-    if (source.members.some(member => member.id !== workspace && member.name.toLowerCase() === name.toLowerCase())) throw new Error('Choose a name that is not already on this trip.')
-    const member = source.members.find(item => item.id === workspace) || { id: workspace, name }
-    await db.workspaceTrips.add({ ...source, members: upsert(source.members, member), workspace, shareKey: exchange.key })
-    return source.id
+  const existing = await db.workspaceTrips.get([workspace, source.id])
+  if (existing) verifyInvitation(existing, exchange, workspace)
+  if (source.completed && !existing) throw new Error('This trip is complete.')
+  const known = existing?.members.find(member => member.id === workspace) || source.members.find(member => member.id === workspace)
+  const member = known || { id: workspace, name }
+  if (!known && source.members.length >= 100) throw new Error('This trip is full.')
+  if (!known && source.members.some(item => item.name.toLowerCase() === name.toLowerCase())) throw new Error('Choose a name that is not already on this trip.')
+  const code = exchange.liveCode
+  const joined = code ? await joinLiveRoster(code, member) : upsert(source.members, member)
+  await db.transaction('rw', db.workspaceTrips, async () => {
+    const current = await db.workspaceTrips.get([workspace, source.id])
+    if (current) verifyInvitation(current, exchange, workspace)
+    if (current && !code) return
+    const liveRoster = code ? { code, published: true, ownerToken: current?.liveRoster?.ownerToken } : undefined
+    await db.workspaceTrips.put({ ...(current || source), members: mergeRoster(current?.members || source.members, joined),
+      workspace, shareKey: exchange.key, liveRoster })
   })
   await refresh(workspace)
-  return id
+  return source.id
 }
 
 export async function acceptTraveler(exchange: Extract<Exchange, { kind: 'reply' }>) {
   const workspace = useStore.getState().profile.id
-  await db.transaction('rw', db.workspaceTrips, async () => {
-    const trip = await db.workspaceTrips.get([workspace, exchange.tripId])
-    if (!trip || trip.owner !== workspace || trip.shareKey !== exchange.key) throw new Error('Open this reply in the workspace that sent the invitation.')
-    if (trip.members.some(member => member.id === exchange.traveler.id)) return
-    if (trip.completed) throw new Error('This trip is complete.')
-    const action = { type: 'add_member', value: exchange.traveler } as const
-    validate(trip, workspace, action)
-    await db.workspaceTrips.put({ ...update(trip, action), workspace })
-  })
-  await refresh(workspace)
-  return exchange.tripId
+  const trip = await db.workspaceTrips.get([workspace, exchange.tripId])
+  if (!trip || trip.owner !== workspace || trip.shareKey !== exchange.key) throw new Error('Open this reply in the workspace that sent the invitation.')
+  if (trip.members.some(member => member.id === exchange.traveler.id)) return trip.id
+  if (trip.completed) throw new Error('This trip is complete.')
+  await commit(trip, { type: 'add_member', value: exchange.traveler })
+  return trip.id
 }
 
 window.addEventListener('online', () => useStore.setState({ online: true }))
@@ -259,7 +316,7 @@ window.addEventListener('offline', () => useStore.setState({ online: false }))
 function rekey(trip: Trip, old: string, next: string): Trip {
   const id = (value: string) => value === old ? next : value
   const remap = (values: Record<string, number>) => Object.fromEntries(Object.entries(values).map(([from, amount]) => [id(from), amount]))
-  return { ...trip, owner: id(trip.owner), members: trip.members.map(member => ({ ...member, id: id(member.id) })),
+  return { ...trip, liveRoster: old === next ? trip.liveRoster : undefined, owner: id(trip.owner), members: trip.members.map(member => ({ ...member, id: id(member.id) })),
     expenses: trip.expenses.map(expense => ({ ...expense, payer: id(expense.payer), shares: remap(expense.shares), weights: expense.weights && remap(expense.weights) })),
     payments: trip.payments.map(payment => ({ ...payment, to: id(payment.to), from: id(payment.from) })) }
 }

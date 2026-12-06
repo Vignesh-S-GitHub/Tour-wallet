@@ -136,21 +136,25 @@ export function Balances({ trip, actor, open, review }: { trip: Trip; actor: str
   </>
 }
 
-export function Members({ trip, actor, profile, add, share, openReply }: { trip: Trip; actor: string; profile: () => void; add: () => void; share: () => void; openReply: () => void }) {
+export function Members({ trip, actor, profile, add, share, openReply, liveStatus }: { trip: Trip; actor: string; profile: () => void; add: () => void; share: () => void; openReply: () => void; liveStatus?: string }) {
   const organizer = trip.owner === actor
   return <>
     <section className="members-banner" style={{ backgroundImage: 'linear-gradient(0deg,#093d29b0,#083b2926),url(' + asset('trip-hills') + ')' }}>
-      <span className="tile-icon"><UsersRound size={23}/></span><div><h2>{trip.name}</h2><p>{trip.members.length} members</p></div>
+      <span className="tile-icon"><UsersRound size={23}/></span><div><h2>{trip.name}</h2><p>{trip.members.length} {trip.members.length === 1 ? 'member' : 'members'}</p></div>
     </section>
     <div className="dashboard-bottom">
       <section><div className="panel rows">{trip.members.map(member => <div className="member-row" key={member.id}><Avatar member={member}/><span className="row-title"><b>{member.name}{member.id === actor && <small> · You</small>}</b></span><span className={'status-pill ' + (member.id === trip.owner ? 'confirmed' : 'neutral')}>{member.id === trip.owner && <Crown size={13}/>}{member.id === trip.owner ? 'Organizer' : 'Member'}</span></div>)}</div></section>
       <section><SectionHead title="Cross-device invitations"/>
         <div className="panel settings-card invite-settings">
+          {liveStatus && <SettingRow icon={<UsersRound size={20}/>} title={liveStatus} detail="New travelers appear here as they join online"/>}
           {organizer ? <>
-            {!trip.completed && <SettingRow icon={<Link2 size={21}/>} title="Share trip invitation" detail="Send travelers a link or invitation file" onClick={share}/>}
+            {!trip.completed && <SettingRow icon={<Link2 size={21}/>} title="Share trip invitation" detail="Send a short link or trip code" onClick={share}/>}
             {!trip.completed && <SettingRow icon={<Upload size={20}/>} title="Open a join reply" detail="Add a traveler who sent you their reply" onClick={openReply}/>}
             <SettingRow icon={<UsersRound size={20}/>} title="Add Traveler" detail="Include someone in splits on this device" onClick={add}/>
-          </> : trip.shareKey && <SettingRow icon={<Link2 size={20}/>} title="Send join reply" detail="Ask the organizer to add you to their trip" onClick={share}/>}
+          </> : trip.shareKey && !liveStatus && <>
+            <SettingRow icon={<Link2 size={20}/>} title="Connect to the shared list" detail="Open the organizer’s short invite or trip code" onClick={openReply}/>
+            <SettingRow icon={<Upload size={20}/>} title="Send join reply" detail="For a trip shared as an offline file" onClick={share}/>
+          </>}
         </div>
         {trip.members.some(member => member.id === actor) && <div className="panel settings-card payment-profile-card"><SettingRow icon={<QrCode size={21}/>} title="QR Setup (Payments)" detail="Manage your UPI ID and payment QR" onClick={profile}/></div>}
       </section>

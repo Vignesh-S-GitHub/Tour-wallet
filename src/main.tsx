@@ -5,13 +5,13 @@ import { ArrowDownLeft, ArrowLeft, ArrowRight, BriefcaseBusiness, CalendarDays, 
 import '@fontsource-variable/plus-jakarta-sans'
 import { registerSW } from 'virtual:pwa-register'
 import { asset, inr, person, type Activity, type Expense, type Payment } from './model'
-import { useStore, backup, commit, createTrip, deleteTrip, restore, setProfile, shareTrip, signOut, start } from './store'
+import { useStore, backup, commit, createTrip, deleteTrip, publishTrip, restore, setProfile, shareTrip, signOut, start, syncTripMembers } from './store'
 import { Avatar, Brand, Budget, Sheet, TripHero } from './ui'
 import { Balances, BudgetScreen, ExpenseScreen, Home, Members, Plan, SettingsView, Trips } from './screens'
 import { AccountForm, ActivityForm, AttachmentButton, ExpenseForm, LocalMemberForm, JoinForm, PaySheet, PaymentProfile, ShareTripSheet, SplitForm, TripForm, type Draft, type PaymentTarget } from './forms'
 import { csv, download, pdf } from './exports'
 import { exampleTrip } from './example'
-import { exchangeLink, type Exchange } from './invitations'
+import { exchangeLink, invitationToken, liveInvitationLink, type Exchange } from './invitations'
 import './styles.css'
 
 const nav = [
@@ -33,10 +33,10 @@ type Modal =
   | { type: 'profile' }
   | { type: 'local-member' }
   | { type: 'quick' }
-  | { type: 'share'; data: Exchange; link: string }
+  | { type: 'share'; data: Exchange; link: string; code?: string }
   | { type: 'confirm'; title: string; description: string; action: () => Promise<void>; deleteLabel?: string; success?: string }
 type InstallPrompt = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> }
-const path = (hash: string) => (hash.replace(/^#\/?/, '').split('?')[0] || 'home')
+const path = (hash: string) => hash.startsWith('#/j/') ? 'join' : (hash.replace(/^#\/?/, '').split('?')[0] || 'home')
 const go = (next: string) => { location.hash = '/' + next }
 
 function App() {
@@ -49,6 +49,7 @@ function App() {
   const [editing, setEditing] = useState<Expense>()
   const [day, setDay] = useState(1)
   const [flash, setFlash] = useState('')
+  const [rosterUnavailable, setRosterUnavailable] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const [loadingExample, setLoadingExample] = useState(false)
   const [installPrompt, setInstallPrompt] = useState<InstallPrompt>()
@@ -56,6 +57,8 @@ function App() {
   const restoreInput = useRef<HTMLInputElement>(null)
   const flashTimer = useRef<number>(0)
   const trip = trips.find(item => item.id === profile.active) || trips[0]
+  const tripId = trip?.id
+  const rosterCode = trip?.liveRoster?.published ? trip.liveRoster.code : ''
   const notify = (message: string) => {
     window.clearTimeout(flashTimer.current)
     setFlash(message)
@@ -75,6 +78,28 @@ function App() {
   }, [])
   useEffect(() => { document.documentElement.dataset.theme = profile.theme }, [profile.theme])
   useEffect(() => { setDay(1); setEditing(undefined); setDraft(undefined) }, [trip?.id])
+  useEffect(() => {
+    setRosterUnavailable(false)
+    if (!tripId || !rosterCode || !online) return
+    let active = true
+    let pending = false
+    const updateMembers = () => {
+      if (pending || document.hidden) return
+      pending = true
+      void syncTripMembers(profile.id, tripId, rosterCode)
+        .then(() => { if (active) setRosterUnavailable(false) })
+        .catch(() => { if (active) setRosterUnavailable(true) })
+        .finally(() => { pending = false })
+    }
+    updateMembers()
+    const interval = window.setInterval(updateMembers, route === 'members' ? 6000 : 15000)
+    document.addEventListener('visibilitychange', updateMembers)
+    return () => {
+      active = false
+      window.clearInterval(interval)
+      document.removeEventListener('visibilitychange', updateMembers)
+    }
+  }, [profile.id, tripId, rosterCode, online, route])
   useEffect(() => { document.title = route === 'home' ? 'TourWallet — Plan Together. Spend Smarter.' : (pageTitles[route] || 'Welcome') + ' · TourWallet' }, [route])
 
   if (!ready) return <div className="onboarding splash">
@@ -111,10 +136,18 @@ function App() {
   }
   const openShare = (id: string) => void run(async () => {
     const data = await shareTrip(id)
-    const link = await exchangeLink(data)
-    setModal({ type: 'share', data, link })
+    if (data.kind === 'reply') {
+      setModal({ type: 'share', data, link: await exchangeLink(data) })
+      return
+    }
+    let code = rosterCode
+    if (online) {
+      try { code = await publishTrip(id, data) }
+      catch (cause) { notify((cause as Error).message) }
+    }
+    setModal({ type: 'share', data, code, link: code ? liveInvitationLink(code) : '' })
   })
-  const joinToken = query.get('share') || ''
+  const joinToken = invitationToken(hash) || query.get('share') || ''
   const returnToJoin = () => go('join' + (joinToken ? '?share=' + encodeURIComponent(joinToken) : ''))
   const addExpense = () => { setEditing(undefined); setDraft(undefined); go('expense') }
   const savedExpense = () => { setEditing(undefined); setDraft(undefined); go('expenses'); notify('Expense saved.') }
@@ -222,7 +255,8 @@ function App() {
               action: () => commit(trip, { type: 'trip', value: { name: trip.name, destination: trip.destination, start: trip.start, end: trip.end, budget: trip.budget, emergency: trip.emergency, contribution: trip.contribution, image: trip.image, completed: true } }) })}><Check size={17}/> Complete trip</button>}
             <button className="button danger" onClick={() => setModal({
               type: 'confirm', title: 'Delete trip?', deleteLabel: 'Delete trip', success: 'Trip deleted.',
-              description: 'Delete “' + trip.name + '” from this device, along with its itinerary, expenses, receipts and payment records? This can’t be undone in the app.',
+              description: 'Delete “' + trip.name + '” and its records from this device?' +
+                (organizer && rosterCode ? ' This closes its shared invitation. Travelers keep their saved copies.' : ''),
               action: async () => { await deleteTrip(trip.id); go('trips') },
             })}><Trash2 size={17}/> Delete trip</button>
           </div>
@@ -232,7 +266,7 @@ function App() {
         {view === 'expense' && <ExpenseForm trip={trip} existing={editing} initial={draft} next={value => { setDraft(value); go('split') }} saved={savedExpense}/>}
         {view === 'split' && (draft ? <SplitForm trip={trip} draft={draft} setDraft={setDraft} saved={savedExpense}/> : <div className="panel simple"><p>Enter an expense to choose how to split it.</p><button className="button primary" onClick={addExpense}>Add expense</button></div>)}
         {view === 'balances' && <Balances trip={trip} actor={actor} open={openPay} review={review}/>}
-        {view === 'members' && <Members trip={trip} actor={actor} profile={() => setModal({ type: 'profile' })} add={() => setModal({ type: 'local-member' })} share={() => openShare(trip.id)} openReply={() => go('join')}/>}
+        {view === 'members' && <Members trip={trip} actor={actor} profile={() => setModal({ type: 'profile' })} add={() => setModal({ type: 'local-member' })} share={() => openShare(trip.id)} openReply={() => go('join')} liveStatus={rosterCode ? !online ? 'Offline · last saved list' : rosterUnavailable ? 'Connection unavailable · last saved list' : 'Shared member list' : undefined}/>}
         {view === 'plan' && <Plan trip={trip} day={Math.min(day, Math.max(1, Math.ceil((Date.parse(trip.end) - Date.parse(trip.start)) / 86400000) + 1))} setDay={setDay} edit={openActivity}
           toggle={item => void run(() => commit(trip, { type: 'activity', value: { ...item, done: !item.done } }), item.done ? 'Activity reopened.' : 'Activity completed.')}/>}
         </>}
@@ -253,7 +287,7 @@ function App() {
       const file = event.target.files?.[0]; event.target.value = ''
       if (file) void run(async () => { const count = await restore(file); notify(count ? 'Backup imported. Trips already on this device were kept.' : 'This backup has no new trips.') })
     }}/>
-    {modal?.type === 'share' && <ShareTripSheet data={modal.data} link={modal.link} close={close} copy={copy}/>}
+    {modal?.type === 'share' && <ShareTripSheet data={modal.data} link={modal.link} code={modal.code} close={close} copy={copy}/>}
     {modal?.type === 'quick' && <Sheet title="Add to TourWallet" close={close}><div className="quick-actions">
       {[
         ...(trip ? [

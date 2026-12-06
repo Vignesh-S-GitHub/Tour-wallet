@@ -101,7 +101,7 @@ export function JoinForm({ token, done, account }: { token: string; done: (id: s
     <img className="join-art" src={asset('join-board')} alt=""/>
     {loading && <p className="join-intro" role="status">Opening invitation…</p>}
     {!loading && !exchange && <>
-      <p className="join-intro">Open the link or invitation file your organizer sent.</p>
+      <p className="join-intro">Open your organizer’s short link, trip code, or invitation file.</p>
       {loadError && <p className="error" role="alert">{loadError}</p>}
       <div className="segments join-tabs" role="group" aria-label="Invitation format">
         <button className={mode === 'link' ? 'selected' : ''} aria-pressed={mode === 'link'} onClick={() => setMode('link')}><Link2 size={16}/> Invite link</button>
@@ -115,7 +115,7 @@ export function JoinForm({ token, done, account }: { token: string; done: (id: s
           setExchange(await exchangeFromFile(file))
         }
       }}>
-        {mode === 'link' ? <label>Invitation or reply link<input name="link" type="url" required placeholder="Paste the TourWallet link"/></label> :
+        {mode === 'link' ? <label>Link or trip code<input name="link" type="text" autoCapitalize="none" spellCheck={false} required placeholder="Paste a link or enter the code"/></label> :
           <label>Invitation or reply file<input name="invitation" type="file" accept=".tourwallet,application/json" required/></label>}
       </Form>
     </>}
@@ -128,27 +128,30 @@ export function JoinForm({ token, done, account }: { token: string; done: (id: s
       if (!name) throw new Error('Enter the name you want to use on this trip.')
       const id = await joinTrip(exchange, name)
       await setProfile({ active: id, name })
-      done(id, 'Trip joined. Send your join reply from Members & Invitations.')
+      done(id, exchange.liveCode ? 'You joined the shared member list.' : 'Trip joined. Send your join reply from Members & Invitations.')
     }}>
       {exchange.kind === 'invite' ? <>
         <div className="invite-preview notice"><Link2 size={20}/><div><b>{exchange.trip.name}</b><p>{exchange.trip.destination} · {person(exchange.trip, exchange.trip.owner)} invited you.</p></div></div>
         <label>Your name<input name="name" required maxLength={50} defaultValue={profile.name === 'Guest' ? '' : profile.name} placeholder="Your name in the trip"/></label>
-        <p className="hint">This saves a trip copy in your {signedIn ? 'account' : 'guest workspace'}. Send your join reply to the organizer so they can add you to their copy.</p>
+        <p className="hint">{exchange.liveCode ? 'Joining adds you to the group’s shared member list.' :
+          'This saves a trip copy in your ' + (signedIn ? 'account' : 'guest workspace') + '. Send your join reply to the organizer so they can add you to their copy.'}</p>
       </> : <p className="notice"><UsersRound size={20}/> Add {exchange.traveler.name} to this trip?</p>}
     </Form>}
     {!signedIn && token && <button className="button secondary account-guest" onClick={account}>Sign in to use your account</button>}
   </div>
 }
 
-export function ShareTripSheet({ data, link, close, copy }: { data: Exchange; link: string; close: () => void; copy: (value: string) => void }) {
+export function ShareTripSheet({ data, link, code, close, copy }: { data: Exchange; link: string; code?: string; close: () => void; copy: (value: string) => void }) {
   const invite = data.kind === 'invite'
   return <Sheet title={invite ? 'Share trip invitation' : 'Send join reply'} close={close} description={invite ?
-    'Send this to your travelers. It includes a copy of the itinerary, group members, shared expenses, payment totals and any organizer UPI ID.' :
+    (code ? 'Travelers join the shared member list as soon as they open the link and enter their name.' : 'Send this file to give travelers an offline copy of the trip.') :
     'Send this to the organizer. They can open it and add you to their trip.'}>
     <div className="form">
-      {link && <label>{invite ? 'Invitation link' : 'Join reply link'}<textarea readOnly rows={2} value={link} onFocus={event => event.currentTarget.select()}/></label>}
-      {!link && <p className="hint">Use the downloadable file to send this invitation.</p>}
+      {code && <label>Trip code<input readOnly value={code} onFocus={event => event.currentTarget.select()}/></label>}
+      {link && <input type="text" readOnly value={link} aria-label={invite ? 'Invitation link' : 'Join reply link'} onFocus={event => event.currentTarget.select()}/>}
+      {!link && <p className="hint">Go online for a short link, or download the invitation file.</p>}
       <div className="form-actions">
+        {code && <button className="button secondary" onClick={() => copy(code)}>Copy code</button>}
         {link && <button className="button primary" onClick={() => copy(link)}><Clipboard size={17}/> Copy link</button>}
         {link && typeof navigator.share === 'function' && <button className="button secondary" onClick={() => void navigator.share({ url: link }).catch(() => {})}><Link2 size={17}/> Share link</button>}
         <button className="button secondary" onClick={() => download(new Blob([JSON.stringify(data)], { type: 'application/json' }), invite ? 'trip-invite.tourwallet' : 'join-reply.tourwallet')}><Download size={17}/> Download file</button>

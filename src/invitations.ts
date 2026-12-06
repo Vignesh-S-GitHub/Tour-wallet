@@ -1,3 +1,4 @@
+import { isLiveCode, readInvitation } from './live-roster'
 import { categories, type Activity, type Expense, type Payment, type Person, type Trip } from './model'
 
 const maxFileBytes = 4_000_000
@@ -6,7 +7,7 @@ const idPattern = /^[a-zA-Z0-9_-]{1,64}$/
 const keyPattern = /^[a-f0-9-]{36}$/
 const imageKeys = ['ooty-banner', 'munnar', 'goa', 'ooty-town', 'tea-garden', 'ooty-lake', 'road-trip']
 const avatarKeys = ['arun-128', 'kumar-128', 'ravi-128', 'vijay-128']
-type Invite = { version: 1; kind: 'invite'; key: string; trip: Trip }
+type Invite = { version: 1; kind: 'invite'; key: string; trip: Trip; liveCode?: string }
 type JoinReply = { version: 1; kind: 'reply'; key: string; tripId: string; traveler: Person }
 export type Exchange = Invite | JoinReply
 
@@ -114,18 +115,37 @@ export async function exchangeLink(data: Exchange) {
   return url.href.length <= maxLinkChars ? url.href : ''
 }
 
+export function liveInvitationLink(code: string) {
+  const url = new URL(location.pathname, location.origin)
+  url.hash = '/j/' + code
+  return url.href
+}
+export function invitationToken(hash: string) {
+  if (hash.startsWith('#/j/')) return hash.slice(4)
+  if (!hash.startsWith('#/join?')) return ''
+  return new URLSearchParams(hash.slice(7)).get('share') || ''
+}
+
 export function tokenFromLink(value: string) {
+  if (isLiveCode(value)) return value
   if (value.length > maxLinkChars) return invalid()
   try {
     const url = new URL(value)
-    if (!/^https?:$/.test(url.protocol) || !url.hash.startsWith('#/join?')) return invalid()
-    return new URLSearchParams(url.hash.slice(7)).get('share') || invalid()
+    if (!/^https?:$/.test(url.protocol)) return invalid()
+    return invitationToken(url.hash) || invalid()
   } catch {
     return invalid()
   }
 }
 
-export async function exchangeFromToken(token: string) {
+export async function exchangeFromToken(token: string): Promise<Exchange> {
+  if (isLiveCode(token)) {
+    const { snapshot, members } = await readInvitation(token)
+    const data = parseExchange(snapshot)
+    if (data.kind !== 'invite') return invalid()
+    data.trip.members = mergeRoster(data.trip.members, members)
+    return { ...data, liveCode: token }
+  }
   if (token.length > maxLinkChars || !/^[A-Za-z0-9_-]+$/.test(token)) return invalid()
   if (typeof DecompressionStream === 'undefined') throw new Error('Open a compatible browser or use an invitation file.')
   try {
@@ -151,4 +171,13 @@ export async function exchangeFromToken(token: string) {
 export async function exchangeFromFile(file: File) {
   if (file.size > maxFileBytes) return invalid()
   return parseExchange(await file.text())
+}
+
+export function mergeRoster(existing: Person[], members: Person[]) {
+  const people = new Map(existing.map(member => [member.id, member]))
+  for (const member of members) {
+    const saved = people.get(member.id)
+    if (!saved) people.set(member.id, member)
+  }
+  return [...people.values()]
 }

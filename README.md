@@ -12,12 +12,13 @@ TourWallet is a mobile-first PWA for trip budgeting, expense splitting, advances
 
 ## Cross-device group invitations
 
-1. In an organizer’s trip, open **Members & Invitations → Share trip invitation**. Copy the link or download the invitation file and send it privately to the traveler.
-2. The traveler opens the link or imports the file from **Join Trip**. They enter their name and save a trip copy in their account or guest workspace.
-3. In their copy, they open **Members & Invitations → Send join reply** and send the link or file back to the organizer.
-4. The organizer opens that reply in the workspace they used to invite the traveler and accepts it. The traveler then appears in the organizer’s member list and can be included in new expense splits.
+1. In an organizer’s trip, open **Members & Invitations → Share trip invitation** and send the short link or trip code privately to your travelers.
+2. Each traveler opens the link or enters the code in **Join Trip** and joins from their account or guest workspace. They immediately join the shared member list. Other devices refresh the list automatically while the trip is open.
+3. Travelers who joined using an older invitation can open the new link once to connect their existing trip copy to the shared list.
 
-The invitation carries the itinerary, membership list, shared expenses, payment records and organizer UPI ID if set. It excludes personal expenses, receipts, expense notes and payment QR images. Each device edits its own copy. The join reply is the only update applied to the organizer’s copy through this exchange. Links use a URL fragment. Larger invitations can be sent as files.
+Cloudflare Workers and D1 store the encrypted invitation snapshot and roster. The invitation includes the itinerary, members, shared expenses, payment records and organizer UPI ID if set. Accounts, passwords, personal expenses, receipts, expense notes and payment QR images stay on the device. Trip edits such as expenses and itinerary changes are saved in the individual copy. Deleting the organizer’s trip online also closes its invitation.
+
+For offline sharing, use **Download file**. Travelers can then send a join reply, which the organizer can accept from **Members & Invitations**.
 
 ## Run locally or publish
 
@@ -30,6 +31,8 @@ npm run dev
 ```
 
 Run `npm run build` and `npm run preview` to check the production PWA. Open it once online before testing offline reload or using the browser’s install option. The GitHub Actions workflow builds and publishes the static app on pushes to `main` when GitHub Pages uses GitHub Actions as its publishing source.
+
+The roster API runs from `worker/roster.mjs` with the D1 schema in `worker/schema.sql`. Bind the database as `DB`, set `APP_ORIGIN` to the exact Pages origin, and configure a write rate-limit binding named `WRITE_LIMIT`. To use a different Worker, set `VITE_ROSTER_API` to its base URL when building the frontend.
 
 ## Money and exports
 

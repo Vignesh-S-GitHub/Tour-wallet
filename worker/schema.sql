@@ -1,0 +1,8 @@
+CREATE TABLE IF NOT EXISTS rooms (
+  id TEXT PRIMARY KEY,
+  owner_id TEXT NOT NULL,
+  owner_hash TEXT NOT NULL,
+  snapshot TEXT NOT NULL,
+  roster TEXT NOT NULL,
+  revision INTEGER NOT NULL DEFAULT 0
+);

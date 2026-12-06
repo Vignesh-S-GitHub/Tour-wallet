@@ -1,0 +1,132 @@
+import type { Person } from './model'
+
+const service = import.meta.env?.VITE_ROSTER_API || 'https://tourwallet-roster.vigneshshanmugam.workers.dev'
+const encoder = new TextEncoder()
+const decoder = new TextDecoder('utf-8', { fatal: true })
+const uuidCode = /^[A-Za-z0-9_-]{22}$/
+const memberId = /^[A-Za-z0-9_-]{1,64}$/
+const maxSnapshotBytes = 4_000_000
+
+type EncryptedMember = { id: string; body: string }
+type Room = { snapshot: string; members: EncryptedMember[] }
+export type LiveRoster = { code: string; ownerToken?: string; published?: boolean }
+
+function base64(bytes: Uint8Array) {
+  let value = ''
+  for (let offset = 0; offset < bytes.length; offset += 8192) {
+    value += String.fromCharCode(...bytes.subarray(offset, offset + 8192))
+  }
+  return btoa(value).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '')
+}
+function decodeBase64(value: string) {
+  return Uint8Array.from(atob(value.replaceAll('-', '+').replaceAll('_', '/')), char => char.charCodeAt(0))
+}
+
+export function newLiveRoster(): LiveRoster {
+  return { code: base64(crypto.getRandomValues(new Uint8Array(16))), ownerToken: base64(crypto.getRandomValues(new Uint8Array(32))) }
+}
+export function isLiveCode(value: string) {
+  return uuidCode.test(value) && base64(decodeBase64(value)) === value
+}
+async function endpoint(code: string, path: string) {
+  if (!isLiveCode(code)) throw new Error('Enter a valid TourWallet trip code.')
+  const hash = await crypto.subtle.digest('SHA-256', decodeBase64(code))
+  return service.replace(/\/$/, '') + '/v1/rooms/' + base64(new Uint8Array(hash)) + path
+}
+async function request<T>(code: string, path: string, method: string, body?: unknown, ownerToken?: string): Promise<T> {
+  if (!navigator.onLine) throw new Error('Go online to use the shared member list.')
+  const headers = new Headers()
+  if (body !== undefined) headers.set('Content-Type', 'application/json')
+  if (ownerToken) headers.set('Authorization', 'Bearer ' + ownerToken)
+  const url = await endpoint(code, path)
+  let result: Response
+  try {
+    result = await fetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body),
+      cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout(12_000) })
+  } catch { throw new Error('Could not reach the trip service. Check your connection and try again.') }
+  const data = await result.json().catch(() => null)
+  if (!result.ok || !data) throw new Error(data?.error || 'The trip service is temporarily unavailable.')
+  return data as T
+}
+
+const keyFor = (code: string) => crypto.subtle.importKey('raw', decodeBase64(code), 'AES-GCM', false, ['encrypt', 'decrypt'])
+async function encrypt(key: CryptoKey, value: Uint8Array<ArrayBuffer>, field: string) {
+  const iv = crypto.getRandomValues(new Uint8Array(12))
+  const ciphertext = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: encoder.encode(field) }, key, value))
+  const packed = new Uint8Array(12 + ciphertext.length)
+  packed.set(iv)
+  packed.set(ciphertext, 12)
+  return base64(packed)
+}
+async function decrypt(key: CryptoKey, value: string, field: string) {
+  const packed = decodeBase64(value)
+  try {
+    return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: packed.subarray(0, 12), additionalData: encoder.encode(field) }, key, packed.subarray(12)))
+  } catch { throw new Error('This trip invitation could not be opened.') }
+}
+
+async function encodeMember(key: CryptoKey, member: Person): Promise<EncryptedMember> {
+  const fields = { name: member.name, avatar: member.avatar }
+  return { id: member.id, body: await encrypt(key, encoder.encode(JSON.stringify(fields)), 'member:' + member.id) }
+}
+async function decodeMembers(key: CryptoKey, members: EncryptedMember[]) {
+  const people = new Map<string, Person>()
+  for (const item of members) {
+    if (!memberId.test(item.id) || Object.hasOwn(Object.prototype, item.id)) continue
+    try {
+      const { name, avatar } = JSON.parse(decoder.decode(await decrypt(key, item.body, 'member:' + item.id)))
+      if (typeof name !== 'string' || !name.trim() || name.length > 50) continue
+      const image = ['arun-128', 'kumar-128', 'ravi-128', 'vijay-128'].find(option => option === avatar)
+      people.set(item.id, { id: item.id, name, avatar: image })
+    } catch { continue }
+  }
+  return [...people.values()]
+}
+
+async function inflate(bytes: Uint8Array<ArrayBuffer>) {
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))
+  const reader = stream.getReader()
+  const textDecoder = new TextDecoder('utf-8', { fatal: true })
+  let total = 0
+  let text = ''
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) return text + textDecoder.decode()
+    total += value.length
+    if (total > maxSnapshotBytes) {
+      await reader.cancel()
+      throw new Error('This invitation is too large.')
+    }
+    text += textDecoder.decode(value, { stream: true })
+  }
+}
+
+export async function publishRoster(room: LiveRoster, snapshot: string, owner: string, members: Person[]) {
+  const key = await keyFor(room.code)
+  const stream = new Blob([snapshot]).stream().pipeThrough(new CompressionStream('gzip'))
+  const bytes = new Uint8Array(await new Response(stream).arrayBuffer())
+  if (bytes.length > 970_000) throw new Error('This trip is too large for a short link. Share the invitation file instead.')
+  const body = { owner, snapshot: await encrypt(key, bytes, 'snapshot'), members: await Promise.all(members.map(member => encodeMember(key, member))) }
+  const data = await request<Room>(room.code, '', 'PUT', body, room.ownerToken)
+  return decodeMembers(key, data.members)
+}
+
+export async function readInvitation(code: string) {
+  const key = await keyFor(code)
+  const room = await request<Room>(code, '', 'GET')
+  return { snapshot: await inflate(await decrypt(key, room.snapshot, 'snapshot')), members: await decodeMembers(key, room.members) }
+}
+export async function fetchRoster(code: string) {
+  const data = await request<Room>(code, '/members', 'GET')
+  return decodeMembers(await keyFor(code), data.members)
+}
+export async function joinLiveRoster(code: string, member: Person) {
+  const key = await keyFor(code)
+  const roster = await request<Room>(code, '/members', 'POST', await encodeMember(key, member))
+  const members = await decodeMembers(key, roster.members)
+  if (!members.some(item => item.id === member.id)) throw new Error('Could not add you to the member list. Try the invitation again.')
+  return members
+}
+export async function closeLiveRoster(room: LiveRoster) {
+  await request(room.code, '', 'DELETE', undefined, room.ownerToken)
+}
