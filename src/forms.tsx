@@ -58,7 +58,7 @@ export function TripForm({ trip, done }: { trip?: Trip; done: (id: string) => vo
 export function JoinForm({ code, done }: { code: string; done: (id: string) => void }) {
   const profile = useStore(state => state.profile)
   const [mode, setMode] = useState<'code' | 'link'>('code')
-  return <div className="form-panel panel"><img className="join-art" src={asset('join-trip')} alt=""/>
+  return <div className="form-panel panel"><img className="join-art" src={asset('group-meetup', 'webp')} alt=""/>
   <div className="segments join-tabs"><button className={mode === 'code' ? 'selected' : ''} aria-pressed={mode === 'code'} onClick={() => setMode('code')}><QrCode size={16}/> Invite code</button><button className={mode === 'link' ? 'selected' : ''} aria-pressed={mode === 'link'} onClick={() => setMode('link')}><Link2 size={16}/> Invite link</button></div>
   <Form label="Join trip" icon={<ArrowRight size={17}/>} submit={async data => {
     let entered = formValue(data, 'code')

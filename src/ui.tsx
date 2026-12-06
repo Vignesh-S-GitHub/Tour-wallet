@@ -64,7 +64,7 @@ export function SectionHead({ title, action, onAction }: { title: string; action
   return <div className="section-head"><h2>{title}</h2>{action && <button type="button" className="text-button" onClick={onAction}>{action}<ArrowRight size={15}/></button>}</div>
 }
 export function Empty({ image, title, description, children }: { image?: string; title: string; description?: string; children?: ReactNode }) {
-  return <div className="empty panel">{image && <img src={asset(image)} alt=""/>}<h3>{title}</h3>{description && <p>{description}</p>}{children}</div>
+  return <div className="empty panel">{image && <img src={image} alt=""/>}<h3>{title}</h3>{description && <p>{description}</p>}{children}</div>
 }
 export function Sheet({ title, description, close, children }: { title: string; description?: string; close: () => void; children: ReactNode }) {
   return <Dialog.Root open onOpenChange={open => { if (!open) close() }}>

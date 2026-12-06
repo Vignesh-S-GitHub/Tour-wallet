@@ -256,7 +256,7 @@ input, textarea, select { color: var(--ink); caret-color: var(--green); }
 input[type='file']::file-selector-button { margin: 0 7px 0 0; border: none; border-radius: 6px; background: var(--mint); color: var(--green); padding: 5px; font-weight: 750; }
 input[type='checkbox'] { width: 17px; height: 17px; accent-color: #087c5a; }
 .form-submit { align-self: stretch; margin-top: 2px; }
-.join-art { height: 164px; width: 100%; object-fit: contain; background: var(--mint); }
+.join-art { height: clamp(160px, 40vw, 225px); width: 100%; object-fit: cover; object-position: center 49%; background: var(--mint); }
 .join-tabs { margin: 13px 15px 0; }
 .error { border-radius: 8px; padding: 7px; background: var(--danger); color: var(--red); font-size: 12px; }
 .split-overview { display: flex; justify-content: space-around; background: var(--mint); padding: 13px 9px; gap: 8px; }
@@ -270,7 +270,7 @@ input[type='checkbox'] { width: 17px; height: 17px; accent-color: #087c5a; }
 .empty { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 22px 13px; min-height: 143px; gap: 8px; }
 .empty h3 { font-size: 19px; }
 .empty p { color: var(--sub); font-size: 12px; }
-.empty img { width: 140px; height: 105px; object-fit: contain; }
+.empty img { width: min(100%, 240px); height: 140px; object-fit: contain; border-radius: 10px; }
 .simple { max-width: 500px; padding: 17px; display: flex; flex-direction: column; align-items: start; gap: 12px; }
 .overlay { position: fixed; inset: 0; z-index: 30; background: #07162093; }
 .sheet { display: flex; flex-direction: column; gap: 12px; position: fixed; z-index: 31; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(460px, calc(100vw - 28px)); max-height: 90dvh; overflow-y: auto; background: var(--surface); color: var(--ink); border: 1px solid var(--line); padding: 16px; border-radius: 15px; animation: appear .18s ease-out; }

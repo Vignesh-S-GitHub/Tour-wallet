@@ -87,7 +87,7 @@ export function ExpenseScreen({ trip, open }: { trip: Trip; open: (expense: Expe
     <div className="list-toolbar"><label className="search"><Search size={18}/><input aria-label="Search expenses" value={query} onChange={event => setQuery(event.target.value)} placeholder="Search expenses"/></label>
     <select className="filter-select" aria-label="Expense category" value={category} onChange={event => setCategory(event.target.value)}><option>All categories</option>{categories.map(item => <option key={item}>{item}</option>)}</select></div>
     {entries.length ? <div className="panel"><ExpenseRows expenses={entries} trip={trip} onClick={open}/></div> :
-      <Empty image="empty-expenses" title={trip.expenses.length ? 'No matching expenses' : 'No expenses yet'} description={trip.expenses.length ? 'Change the category or search term.' : 'Add an expense to see it here.'}/>}
+      <Empty image={asset('empty-expenses')} title={trip.expenses.length ? 'No matching expenses' : 'No expenses yet'} description={trip.expenses.length ? 'Change the category or search term.' : 'Add an expense to see it here.'}/>}
   </>
 }
 
@@ -135,7 +135,7 @@ export function Plan({ trip, day, setDay, edit, toggle }: { trip: Trip; day: num
       <div className="timeline-main"><small><Clock3 size={15}/>{timeLabel(item.time)} · {item.kind}</small><h2><button onClick={() => edit(item)}>{item.title}</button></h2>{item.details && <p>{item.details}</p>}
       <div className="timeline-actions">{item.location && <a href={mapsUrl(item.location)} target="_blank" rel="noreferrer"><MapPin size={15}/>{item.location}</a>}<button className="text-button" onClick={() => toggle(item)}>{item.done ? <CircleCheck size={16}/> : <Check size={16}/>} {item.done ? 'Completed' : 'Mark complete'}</button></div></div>
       {item.image && <img src={asset(item.image)} alt=""/>}
-    </article>)}</div> : <Empty image="empty-itinerary" title="Nothing planned for this day" description="Add a stop, hotel or transport detail."><button className="button primary small" onClick={() => edit()}><Plus size={16}/> Add itinerary item</button></Empty>}
+    </article>)}</div> : <Empty image={asset('journey-notebook', 'webp')} title="Nothing planned for this day" description="Add a stop, hotel or transport detail."><button className="button primary small" onClick={() => edit()}><Plus size={16}/> Add itinerary item</button></Empty>}
   </>
 }
 
