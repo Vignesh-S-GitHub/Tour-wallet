@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { ArrowRight, Banknote, Check, Clipboard, Download, ExternalLink, ImageUp, Link2, QrCode, Save, Trash2 } from 'lucide-react'
 import { asset, categories, days, inr, person, today, toCents, uid, type Activity, type Attachment, type Expense, type Person, type Split, type Trip } from './model'
 import { ledger, paymentLimit, splitAmount } from './finance'
-import { attachmentUrl, commit, createTrip, identity, joinTrip, readAttachment, setProfile, useStore } from './store'
+import { attachmentUrl, commit, createTrip, joinTrip, readAttachment, setProfile, useStore } from './store'
 import { Avatar, Sheet } from './ui'
 import { download } from './exports'
 
@@ -44,11 +44,11 @@ export function TripForm({ trip, done }: { trip?: Trip; done: (id: string) => vo
     await setProfile({ name: display })
     done(created.id)
   }}>
-    {!trip && <label>Your name<input name="display" required maxLength={50} defaultValue={profile.name === 'Guest' ? '' : profile.name} placeholder="e.g. Arun"/></label>}
-    <label>Trip name<input name="name" required maxLength={64} defaultValue={trip?.name} placeholder="e.g. Ooty Adventure"/></label>
+    {!trip && <label>Your name<input name="display" required maxLength={50} defaultValue={profile.name === 'Guest' ? '' : profile.name} placeholder="Enter your name"/></label>}
+    <label>Trip name<input name="name" required maxLength={64} defaultValue={trip?.name} placeholder="Name your trip"/></label>
     <label>Destination<input name="destination" required maxLength={80} defaultValue={trip?.destination} placeholder="City or region"/></label>
     <div className="form-grid"><label>Start date<input name="start" type="date" required defaultValue={trip?.start || today()}/></label><label>End date<input name="end" type="date" required defaultValue={trip?.end || today()}/></label></div>
-    <div className="form-grid"><label>Total budget (₹)<input {...moneyField} name="budget" required min=".01" defaultValue={trip ? trip.budget / 100 : undefined} placeholder="20000"/></label><label>Emergency reserve (₹)<input {...moneyField} name="emergency" defaultValue={trip ? trip.emergency / 100 : 0}/></label></div>
+    <div className="form-grid"><label>Total budget (₹)<input {...moneyField} name="budget" required min=".01" defaultValue={trip ? trip.budget / 100 : undefined} placeholder="Enter an amount"/></label><label>Emergency reserve (₹)<input {...moneyField} name="emergency" defaultValue={trip ? trip.emergency / 100 : 0}/></label></div>
     <div className="form-grid"><label>Contribution per member (₹)<input {...moneyField} name="contribution" defaultValue={trip ? trip.contribution / 100 : undefined} placeholder={trip ? undefined : 'Auto from budget'}/></label>
     {trip ? <label>Trip cover<select name="image" defaultValue={trip.image}><option value="ooty-banner">Ooty hills</option><option value="goa">Goa coast</option><option value="munnar">Munnar mountains</option></select></label> : <label>Expected travelers<input type="number" name="size" defaultValue="4" min="1" max="100" required/></label>}</div>
     {!trip && <label>Trip cover<select name="image"><option value="ooty-banner">Ooty hills</option><option value="goa">Goa coast</option><option value="munnar">Munnar mountains</option></select></label>}
@@ -82,7 +82,7 @@ export function JoinForm({ code, done }: { code: string; done: (id: string) => v
 export type Draft = { expense: Expense; selected: string[]; weights: Record<string, string> }
 export function ExpenseForm({ trip, existing, initial, next, saved }: { trip: Trip; existing?: Expense; initial?: Draft; next: (draft: Draft) => void; saved: () => void }) {
   const profile = useStore(state => state.profile)
-  const actor = identity(trip, profile)
+  const actor = profile.id
   const [kind, setKind] = useState(initial?.expense.kind || existing?.kind || 'shared')
   const [payer, setPayer] = useState(initial?.expense.payer || existing?.payer || actor)
   const [receipt, setReceipt] = useState(initial?.expense.receipt || existing?.receipt)
@@ -104,7 +104,7 @@ export function ExpenseForm({ trip, existing, initial, next, saved }: { trip: Tr
     next({ expense: value, selected: initial?.selected || (existing ? Object.keys(existing.shares) : trip.members.map(item => item.id)),
       weights: initial?.weights || Object.fromEntries(Object.entries(existing?.weights || existing?.shares || {}).map(([id, n]) => [id, String(n / 100)])) })
   }}>
-    <label>Expense title<input name="title" required maxLength={80} defaultValue={editing?.title} placeholder="e.g. Lunch in Ooty"/></label>
+    <label>Expense title<input name="title" required maxLength={80} defaultValue={editing?.title} placeholder="What did you pay for?"/></label>
     <div className="form-grid"><label>Amount (₹)<input {...moneyField} min=".01" name="amount" required defaultValue={editing ? editing.amount / 100 : undefined} placeholder="0.00"/></label>
     <label>Category<select name="category" defaultValue={editing?.category}>{categories.map(category => <option key={category}>{category}</option>)}</select></label></div>
     <label>Expense type<select value={kind} onChange={event => setKind(event.target.value as Expense['kind'])}><option value="shared">Shared · paid by a member</option><option value="fund">Group fund · paid from advances</option><option value="personal">Personal · excluded from trip budget</option></select></label>
@@ -173,7 +173,7 @@ export function PaymentProfile({ trip, member, close, done }: { trip: Trip; memb
 export type PaymentTarget = { kind: 'advance' | 'settlement'; from: string; to: string }
 export function PaySheet({ trip, target, close, done, copy }: { trip: Trip; target: PaymentTarget; close: () => void; done: () => void; copy: (text: string) => void }) {
   const profile = useStore(state => state.profile)
-  const actor = identity(trip, profile)
+  const actor = profile.id
   const recipient = trip.members.find(item => item.id === target.to)
   const limit = paymentLimit(trip, target.kind, target.from, target.to)
   const [amount, setAmount] = useState(String(limit / 100))

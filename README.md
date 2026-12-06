@@ -14,9 +14,9 @@ npm test
 npm run dev
 ```
 
-To test PWA installation and offline reload, run `npm run build` and `npm run preview`. Open the preview while online so the service worker can cache the app. Installation uses the browser's install option when supported. The `#/welcome` route opens the welcome screen. The initial dashboard shows a labeled Ooty sample. In its member screen, change the sample member to try the sender and recipient views.
+To test PWA installation and offline reload, run `npm run build` and `npm run preview`. Open the preview while online so the service worker can cache the app. Installation uses the browser's install option when supported. The `#/welcome` route opens the welcome screen. The dashboard starts empty. Create your first trip or join one using an invitation.
 
-Local mode stores trips, receipts, payment records and settings in IndexedDB. Each trip you create in local mode has a single real member until cross-device sharing is configured. The sample trips stay on the device. The JSON backup includes local trip records and cached attachments. Restoring a backup adds missing trips to that device and keeps any existing trip with the same ID. It does not publish the restored records.
+Local mode stores trips, receipts, payment records and settings in IndexedDB. Each trip you create in local mode has a single real member until cross-device sharing is configured. The JSON backup includes local trip records and cached attachments. Restoring a backup adds missing trips to that device and keeps any existing trip with the same ID. It does not publish the restored records.
 
 ## Enable shared trips
 

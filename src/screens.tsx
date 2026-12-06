@@ -109,14 +109,13 @@ export function Balances({ trip, actor, open, review }: { trip: Trip; actor: str
   </>
 }
 
-export function Members({ trip, actor, profile, copy, switchDemo }: { trip: Trip; actor: string; profile: () => void; copy: (value: string) => void; switchDemo: (id: string) => void }) {
+export function Members({ trip, actor, profile, copy }: { trip: Trip; actor: string; profile: () => void; copy: (value: string) => void }) {
   return <>
     <TripHero trip={trip}/>
     <div className="dashboard-bottom">
       <section><SectionHead title="Trip members"/><div className="panel rows">{trip.members.map(member => <div className="member-row" key={member.id}><Avatar member={member}/><span className="row-title"><b>{member.name}{member.id === actor && <small> · You</small>}</b><small>{member.id === trip.owner ? 'Organizer' : 'Member'}</small></span>{member.id === actor && <button className="button secondary small" onClick={profile}><QrCode size={16}/> Payment profile</button>}</div>)}</div></section>
       <section><SectionHead title="Invite to trip"/><div className="panel settings-card">
-        {trip.demo ? <label>Try a sample member<select value={actor} onChange={event => switchDemo(event.target.value)}>{trip.members.map(member => <option key={member.id} value={member.id}>{member.name}</option>)}</select></label> :
-          <><SettingRow icon={<Copy size={18}/>} title={trip.code} detail="Copy invitation code" onClick={() => copy(trip.code)}/><SettingRow icon={<Link2 size={18}/>} title="Copy invite link" detail={cloud ? 'Share with a traveler' : 'Cross-device joining needs Supabase setup'} onClick={() => copy(inviteUrl(trip))}/></>}
+        <SettingRow icon={<Copy size={18}/>} title={trip.code} detail="Copy invitation code" onClick={() => copy(trip.code)}/><SettingRow icon={<Link2 size={18}/>} title="Copy invite link" detail={cloud ? 'Share with a traveler' : 'Cross-device joining needs Supabase setup'} onClick={() => copy(inviteUrl(trip))}/>
       </div></section>
     </div>
   </>
@@ -146,7 +145,7 @@ export function SettingRow({ icon, title, detail, onClick }: { icon: React.React
 }
 export function SettingsView({ theme, name, setTheme, open, localBackup, upload, retry, google, pdf, csv, install, installable, canLink }: {
   theme: 'light' | 'dark'; name: string; setTheme: (theme: 'light' | 'dark') => void; open: () => void;
-  localBackup: () => void; upload: () => void; retry: () => void; google: () => void; pdf: () => void; csv: () => void; install: () => void; installable: boolean; canLink: boolean
+  localBackup: () => void; upload: () => void; retry: () => void; google: () => void; pdf?: () => void; csv?: () => void; install: () => void; installable: boolean; canLink: boolean
 }) {
   const { sync, pending, online, linked, lastError } = useStore()
   return <div className="dashboard-bottom settings-grid">
@@ -162,8 +161,8 @@ export function SettingsView({ theme, name, setTheme, open, localBackup, upload,
       {lastError && <p className="error settings-error">{lastError}</p>}
       <SettingRow icon={<Download size={19}/>} title="Download local backup" detail="Save all your own trips as JSON" onClick={localBackup}/>
       <SettingRow icon={<Upload size={19}/>} title="Restore from backup" detail="Import trips from a TourWallet JSON file" onClick={upload}/>
-      <SettingRow icon={<FileSpreadsheet size={19}/>} title="Export CSV" detail="Expenses and payment history for the selected trip" onClick={csv}/>
-      <SettingRow icon={<FileText size={19}/>} title="Export PDF" detail="Budget, expenses and balances for the selected trip" onClick={pdf}/>
+      {csv && <SettingRow icon={<FileSpreadsheet size={19}/>} title="Export CSV" detail="Expenses and payment history for the selected trip" onClick={csv}/>}
+      {pdf && <SettingRow icon={<FileText size={19}/>} title="Export PDF" detail="Budget, expenses and balances for the selected trip" onClick={pdf}/>}
     </div></section>
   </div>
 }

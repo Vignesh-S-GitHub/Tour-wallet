@@ -1,7 +1,6 @@
 import Dexie, { type Table } from 'dexie'
 import { create } from 'zustand'
 import { createClient } from '@supabase/supabase-js'
-import { examples } from './demo'
 import { paymentLimit } from './finance'
 import { type Activity, type Attachment, type Expense, type Payment, type Person, type Trip, uid } from './model'
 
@@ -23,6 +22,8 @@ type State = {
   ready: boolean; trips: Trip[]; profile: Profile; cloudUser?: string; linked: boolean
   sync: string; pending: number; lastError: string; online: boolean
 }
+const isLegacyDemo = (trip: Trip & { demo?: boolean }) => trip.demo === true
+
 class LocalDatabase extends Dexie {
   trips!: Table<Trip, string>
   outbox!: Table<Job, string>
@@ -30,11 +31,12 @@ class LocalDatabase extends Dexie {
   constructor() {
     super('tourwallet-v1')
     this.version(1).stores({ trips: 'id', outbox: 'id,trip,order', settings: 'key' })
+    this.version(2).upgrade(transaction => transaction.table<Trip, string>('trips').filter(isLegacyDemo).delete())
   }
 }
 const db = new LocalDatabase()
 export const useStore = create<State>(() => ({
-  ready: false, trips: [], profile: { id: '', name: 'Guest', theme: 'light', active: 'ooty' },
+  ready: false, trips: [], profile: { id: '', name: 'Guest', theme: 'light', active: '' },
   linked: false, sync: 'On this device', pending: 0, lastError: '', online: navigator.onLine,
 }))
 const endpoint = import.meta.env.VITE_SUPABASE_URL
@@ -43,9 +45,6 @@ export const cloud = endpoint && key ? createClient(endpoint, key) : undefined
 type RemoteTrip = { id: string; data: Trip }
 
 const upsert = <T extends {id: string}>(items: T[], value: T) => items.some(item => item.id === value.id) ? items.map(item => item.id === value.id ? value : item) : [...items, value]
-export const identity = (trip: Trip, profile: Profile) => trip.demo
-  ? localStorage.getItem('tourwallet-demo-member') || trip.owner
-  : profile.id
 
 function update(trip: Trip, action: Action): Trip {
   switch (action.type) {
@@ -93,8 +92,7 @@ function validate(trip: Trip, actor: string, action: Action) {
 
 async function refresh() {
   const [trips, pending] = await Promise.all([db.trips.toArray(), db.outbox.count()])
-  const demos = examples.filter(example => !trips.some(item => item.id === example.id))
-  useStore.setState({ trips: [...trips, ...demos], pending })
+  useStore.setState({ trips, pending })
 }
 export async function setProfile(change: Partial<Profile>) {
   const profile = { ...useStore.getState().profile, ...change }
@@ -104,6 +102,7 @@ export async function setProfile(change: Partial<Profile>) {
 export async function start() {
   const item = await db.settings.get('profile')
   await setProfile(item?.value || { id: uid() })
+  localStorage.removeItem('tourwallet-demo-member')
   await refresh()
   useStore.setState({ ready: true })
   if (cloud) {
@@ -113,12 +112,12 @@ export async function start() {
   }
 }
 export async function commit(trip: Trip, action: Action) {
-  const actor = identity(trip, useStore.getState().profile)
+  const actor = useStore.getState().profile.id
   await db.transaction('rw', db.trips, db.outbox, async () => {
     const latest = await db.trips.get(trip.id) || trip
     validate(latest, actor, action)
     await db.trips.put(update(latest, action))
-    if (!trip.demo && cloud) {
+    if (cloud) {
       const prior = await db.outbox.orderBy('order').last()
       await db.outbox.put({ id: uid(), trip: trip.id, actor, action, order: Math.max(Date.now(), (prior?.order || 0) + 1) })
     }
@@ -244,7 +243,7 @@ window.addEventListener('online', () => { useStore.setState({ online: true }); v
 window.addEventListener('offline', () => useStore.setState({ online: false }))
 export const retrySync = synchronize
 export async function joinTrip(code: string, name: string) {
-  const local = (await db.trips.toArray()).find(trip => !trip.demo && trip.code === code)
+  const local = (await db.trips.toArray()).find(trip => trip.code === code)
   if (local) return local.id
   const client = cloud
   if (!client || !navigator.onLine) throw new Error('Joining a shared trip requires internet access and a configured Supabase project.')
@@ -267,7 +266,7 @@ export async function linkGoogle() {
 }
 export async function signInGoogle() {
   if (!cloud) throw new Error('Google sign-in requires a configured Supabase project.')
-  if ((await db.trips.toArray()).some(trip => !trip.demo)) {
+  if (await db.trips.count()) {
     throw new Error('This device has trips. Link its guest profile to preserve them.')
   }
   const redirectTo = location.origin + location.pathname
@@ -290,7 +289,7 @@ export async function readAttachment(file: File | undefined, qr = false): Promis
   return { name: file.name, type: file.type, data: await fileData(file) }
 }
 export async function backup() {
-  return { version: 1, owner: useStore.getState().profile.id, trips: (await db.trips.toArray()).filter(trip => !trip.demo) }
+  return { version: 1, owner: useStore.getState().profile.id, trips: await db.trips.toArray() }
 }
 export async function restore(file: File) {
   const data = JSON.parse(await file.text()) as Awaited<ReturnType<typeof backup>>
@@ -299,7 +298,7 @@ export async function restore(file: File) {
       !Array.isArray(trip.expenses) || !Array.isArray(trip.payments) || !Array.isArray(trip.plan) ||
       !Number.isSafeInteger(trip.budget) || !trip.members.some(member => member.id === data.owner))) throw new Error('Choose a valid TourWallet JSON backup.')
   const profile = useStore.getState().profile
-  const copies = data.trips.map(trip => rekey(trip, data.owner, profile.id))
+  const copies = data.trips.filter(trip => !isLegacyDemo(trip)).map(trip => rekey(trip, data.owner, profile.id))
   for (const trip of copies) if (!await db.trips.get(trip.id)) await db.trips.put(trip)
   await refresh()
   return copies.length

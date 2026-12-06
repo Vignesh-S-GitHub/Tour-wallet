@@ -16,9 +16,9 @@ export type Activity = { id: string; title: string; day: number; time: string; l
 export type Trip = {
   id: string; name: string; destination: string; start: string; end: string; budget: number; emergency: number
   contribution: number; owner: string; members: Person[]; code: string; completed: boolean; image: string
-  expenses: Expense[]; payments: Payment[]; plan: Activity[]; demo?: boolean
+  expenses: Expense[]; payments: Payment[]; plan: Activity[]
 }
-export const asset = (name: string) => import.meta.env.BASE_URL + 'art/' + name + '.png'
+export const asset = (name: string, format = 'png') => import.meta.env.BASE_URL + 'art/' + name + '.' + format
 export const uid = () => crypto.randomUUID()
 export const toCents = (value: FormDataEntryValue | string | number | null) => {
   const text = String(value ?? '').trim()
@@ -30,8 +30,8 @@ export const dateText = (value: string, options: Intl.DateTimeFormatOptions = { 
   new Date(value + 'T12:00:00').toLocaleDateString('en-IN', options)
 export const days = (trip: Trip) => Math.max(1, Math.round((Date.parse(trip.end) - Date.parse(trip.start)) / 86400000) + 1)
 export function status(trip: Trip) {
-  if (trip.completed || (!trip.demo && trip.end < today())) return 'Completed'
-  if (trip.demo ? trip.id === 'goa' : trip.start > today()) return 'Upcoming'
+  if (trip.completed || trip.end < today()) return 'Completed'
+  if (trip.start > today()) return 'Upcoming'
   return 'Ongoing'
 }
 export const inr = (amount: number) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2, minimumFractionDigits: amount % 100 ? 2 : 0 }).format(amount / 100)

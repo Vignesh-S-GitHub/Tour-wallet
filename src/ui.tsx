@@ -16,7 +16,7 @@ export function Brand() {
 }
 export function TripHero({ trip, onOpen }: { trip: Trip; onOpen?: () => void }) {
   return <section className="trip-hero" style={{ backgroundImage: 'linear-gradient(0deg,rgba(7,38,32,.96),rgba(7,38,32,.10) 64%,transparent),url("' + asset(trip.image) + '")' }}>
-    <div className="hero-top"><span className="hero-status"><span/>{status(trip)}</span>{trip.demo && <span className="hero-demo">Sample trip</span>}</div>
+    <div className="hero-top"><span className="hero-status"><span/>{status(trip)}</span></div>
     <div className="hero-footer">
       <div><div className="hero-location"><MapPin size={14}/>{trip.destination}</div><h2>{trip.name}</h2>
       <div className="hero-meta"><span><CalendarDays size={15}/>{dateText(trip.start)} – {dateText(trip.end)}</span><span><UsersRound size={16}/>{trip.members.length} members</span><span>{tripDays(trip)}</span></div></div>

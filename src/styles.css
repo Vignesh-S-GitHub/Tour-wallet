@@ -112,9 +112,8 @@ a { color: inherit; text-decoration: none; }
 .trip-hero { min-height: 257px; display: flex; flex-direction: column; justify-content: space-between; padding: 19px 22px 21px; border-radius: 15px; overflow: hidden; color: white; background-color: #184837; background-size: cover; background-position: center 62%; }
 .hero-top, .hero-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .hero-footer { align-items: end; }
-.hero-status, .hero-demo { display: inline-flex; align-items: center; gap: 7px; font-size: 11px; font-weight: 800; border-radius: 20px; background: #e5faed; color: #145d43; padding: 6px 9px; }
+.hero-status { display: inline-flex; align-items: center; gap: 7px; font-size: 11px; font-weight: 800; border-radius: 20px; background: #e5faed; color: #145d43; padding: 6px 9px; }
 .hero-status > span { width: 6px; height: 6px; border-radius: 50%; background: #087c5a; }
-.hero-demo { background: #163c33; color: #f5fff8; }
 .hero-location { display: flex; align-items: center; gap: 5px; color: #eefbed; font-size: 12px; font-weight: 650; }
 .hero-footer h2 { font-size: clamp(26px, 3.25vw, 45px); font-weight: 850; line-height: 1.1; letter-spacing: -.04em; margin: 6px 0 13px; }
 .hero-meta { display: flex; flex-wrap: wrap; column-gap: 14px; row-gap: 5px; font-size: 11px; color: #f0f8f2; font-weight: 650; }
@@ -401,4 +400,15 @@ input[type='checkbox'] { width: 17px; height: 17px; accent-color: #087c5a; }
   .contributions > p, .contributions > small { grid-column: 1 / -1; }
   .contributions p { margin-top: 4px; }
   .contributions small { margin-top: 4px; }
+}
+
+.first-trip { display: grid; grid-template-columns: 1.25fr 1fr; min-height: 290px; overflow: hidden; }
+.first-trip > img { display: block; width: 100%; height: 100%; object-fit: cover; min-height: 0; }
+.first-trip-copy { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; padding: clamp(22px, 4vw, 48px); }
+.first-trip-copy h2 { font-size: clamp(24px, 3vw, 38px); }
+.first-trip-copy p { max-width: 34ch; margin: 9px 0 19px; color: var(--sub); line-height: 1.6; font-size: 13px; }
+@media (max-width: 780px) {
+  .first-trip { grid-template-columns: 1fr; }
+  .first-trip > img { height: clamp(160px, 53vw, 240px); }
+  .first-trip-copy { padding: 21px 16px; }
 }
