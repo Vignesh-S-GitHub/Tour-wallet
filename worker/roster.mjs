@@ -1,3 +1,5 @@
+import { cloudAccount, handleAccount } from './accounts.mjs'
+
 const roomPattern = /^[A-Za-z0-9_-]{43}$/
 const identifier = /^[A-Za-z0-9_-]{1,64}$/
 const base64 = /^[A-Za-z0-9_-]+$/
@@ -64,22 +66,8 @@ function credentialHash(request) {
 }
 
 async function sharingAccount(db, request) {
-  const hash = await tokenHash(request.headers.get('X-TourWallet-Account'))
-  if (!hash) return null
-  const result = await db.prepare('SELECT account_id FROM sharing_accounts WHERE token_hash = ?').bind(hash).first()
-  return result?.account_id || null
-}
-
-async function registerSharingAccount(db, request) {
-  const hash = await tokenHash(request.headers.get('X-TourWallet-Account'))
-  const data = await jsonBody(request, 256)
-  if (!hash || typeof data?.accountId !== 'string' || !identifier.test(data.accountId)) {
-    throw new ApiError(400, 'A TourWallet account is required.')
-  }
-  await db.prepare('INSERT OR IGNORE INTO sharing_accounts (token_hash, account_id) VALUES (?, ?)')
-    .bind(hash, data.accountId).run()
-  const account = await db.prepare('SELECT account_id FROM sharing_accounts WHERE token_hash = ?').bind(hash).first()
-  if (account?.account_id !== data.accountId) throw new ApiError(403, 'This account cannot open the invitation.')
+  const account = await cloudAccount(db, tokenHash, request.headers.get('X-TourWallet-Account'))
+  return account?.id
 }
 
 function roomActor(room, hash) {
@@ -149,7 +137,7 @@ async function joinRoom(db, id, request) {
     const existing = roster.find(item => item.id === member.id)
     if (existing) {
       if (!owner && (member.id === room.owner_id || existing.credential_hash !== hash)) {
-        throw new ApiError(403, 'Use the account and browser that originally joined this trip.')
+        throw new ApiError(403, 'Sign in with the account that originally joined this trip.')
       }
       return { members: publicRoster(roster), paymentAuthorized: !owner }
     }
@@ -282,20 +270,23 @@ export default {
       return send({ error: 'TourWallet was reset. Reopen the app to start a new trip.' }, 410)
     }
     if (version === 'v2' && collection === 'health' && !id && request.method === 'GET') return send({ ready: true })
-    const registration = version === 'v2' && collection === 'sharing-accounts' && !id && request.method === 'POST'
+    if (version === 'v2' && collection === 'sharing-accounts') {
+      return send({ error: 'Reopen TourWallet and sign in with your online account.' }, 410)
+    }
     const payment = section === 'payments' && identifier.test(member || '')
-    if (!registration && (version !== 'v2' || collection !== 'rooms' || !roomPattern.test(id || '') || extra !== undefined ||
+    const accountAction = version === 'v3' && collection === 'account' && id && !section
+    if (!accountAction && (version !== 'v2' || collection !== 'rooms' || !roomPattern.test(id || '') || extra !== undefined ||
       (!payment && (member !== undefined || (section !== undefined && !['members', 'sync', 'events'].includes(section)))))) return send({ error: 'Not found.' }, 404)
     try {
       const db = env.DB
-      if (registration || (request.method !== 'GET' && !(request.method === 'POST' && section === 'sync')) || !section) {
-        const bucket = registration ? 'account:' : request.method === 'GET' ? 'invite:' : 'write:'
+      if (accountAction) {
+        if (origin !== env.APP_ORIGIN) throw new ApiError(403, 'Open TourWallet to manage your account.')
+        return await handleAccount(request, env, id, send, { ApiError, jsonBody, tokenHash, throttle })
+      }
+      if ((request.method !== 'GET' && !(request.method === 'POST' && section === 'sync')) || !section) {
+        const bucket = request.method === 'GET' ? 'invite:' : 'write:'
         const key = bucket + (request.headers.get('CF-Connecting-IP') || 'unknown')
         await throttle(env, key)
-      }
-      if (registration) {
-        await registerSharingAccount(db, request)
-        return send({ ready: true })
       }
       const announce = data => {
         const socket = roomSocket(env, id)
@@ -364,8 +355,8 @@ export default {
       return send({ error: 'Method not allowed.' }, 405)
     } catch (error) {
       if (error instanceof ApiError) return send({ error: error.message }, error.status)
-      console.error('Roster database request failed', { method: request.method, operation: section || 'invitation' })
-      return send({ error: 'The trip service is temporarily unavailable.' }, 503)
+      console.error('TourWallet service request failed', { method: request.method, operation: accountAction ? id : section || 'invitation' })
+      return send({ error: accountAction ? 'The account service is temporarily unavailable.' : 'The trip service is temporarily unavailable.' }, 503)
     }
   }
 }

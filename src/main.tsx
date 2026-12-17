@@ -5,7 +5,7 @@ import { ArrowDownLeft, ArrowLeft, ArrowRight, Banknote, BriefcaseBusiness, Cale
 import '@fontsource-variable/plus-jakarta-sans'
 import { registerSW } from 'virtual:pwa-register'
 import { asset, inr, person, type Activity, type Expense, type Payment } from './model'
-import { useStore, backup, commit, deleteTrip, profileName, publishTrip, restore, setProfile, shareTrip, signOut, start, syncTripMembers, welcomeKey } from './store'
+import { useStore, backup, commit, deleteTrip, profileName, publishTrip, restore, setProfile, shareTrip, signOut, start, syncTripMembers, validateAccountSession, welcomeKey } from './store'
 import { Avatar, Brand, Budget, Sheet, TripHero } from './ui'
 import { Balances, BudgetScreen, ExpenseScreen, Home, Members, Plan, SettingsView, Trips } from './screens'
 import { AccountForm, ActivityForm, AttachmentButton, DisplayNameForm, ExpenseForm, LocalMemberForm, JoinForm, PaySheet, PaymentProfile, RecoveryCodeForm, ShareTripSheet, SplitForm, TripForm, type Draft, type PaymentTarget } from './forms'
@@ -78,7 +78,17 @@ function App() {
     window.addEventListener('hashchange', changed)
     window.addEventListener('beforeinstallprompt', install)
     void start().catch(error => setInitError(error.message || 'Local storage is unavailable.'))
-    return () => { window.removeEventListener('hashchange', changed); window.removeEventListener('beforeinstallprompt', install) }
+    const checkAccount = () => { if (document.visibilityState === 'visible') void validateAccountSession() }
+    const sessionTimer = window.setInterval(checkAccount, 60_000)
+    document.addEventListener('visibilitychange', checkAccount)
+    window.addEventListener('online', checkAccount)
+    return () => {
+      window.removeEventListener('hashchange', changed)
+      window.removeEventListener('beforeinstallprompt', install)
+      document.removeEventListener('visibilitychange', checkAccount)
+      window.removeEventListener('online', checkAccount)
+      window.clearInterval(sessionTimer)
+    }
   }, [])
   useEffect(() => {
     document.documentElement.dataset.theme = profile.theme
@@ -196,7 +206,7 @@ function App() {
     trips: 'Pick a trip, start a new one or join your group.',
     create: 'Set the dates, budget and planned contributions.',
     join: 'Use the invitation your organizer shared with you.',
-    account: 'Sign in with your username and password.',
+    account: undefined,
     overview: trip?.destination, budget: trip?.name, expenses: trip?.name, expense: trip?.name, split: draft?.expense.title,
     balances: trip?.name, members: trip?.name, plan: trip?.name, settings: 'Manage your profile, appearance and trip data.',
   }[view]
@@ -297,7 +307,7 @@ function App() {
               <button className="button primary" onClick={() => go('create')}><Plus size={18}/> Create a trip</button>
               <button className="button secondary" onClick={() => go('join')}><Link2 size={17}/> Join a trip</button>
             </div>
-            {!account && <button className="text-button returning-traveler" onClick={() => go('account')}>Sign in to find your trips <ArrowRight size={15}/></button>}
+            {!account && <button className="text-button returning-traveler" onClick={() => go('account')}>Sign in to TourWallet <ArrowRight size={15}/></button>}
           </div>
         </section>}
         {view === 'create' && <TripForm key={String(query.has('edit'))} trip={query.has('edit') && organizer ? trip : undefined} done={id => { changeTrip(id); notify('Trip saved.') }}/>}
@@ -343,7 +353,7 @@ function App() {
         {view === 'settings' && <SettingsView theme={profile.theme} name={displayName} avatar={profileAvatar} editName={() => setModal({ type: 'display-name' })} setTheme={theme => void run(() => setProfile({ theme }))} open={() => go('welcome')}
           localBackup={() => void run(async () => download(new Blob([JSON.stringify(await backup(), null, 2)], { type: 'application/json' }), 'TourWallet-backup.json'))}
           upload={() => restoreInput.current?.click()} recoveryAction={() => account ? setModal({ type: 'recovery-code' }) : go('account?recover=1')} accountAction={() => {
-            if (account) void run(async () => { await signOut(); go('home') }, 'Switched to guest.')
+            if (account?.cloud) void run(async () => { await signOut(); go('home') }, 'Switched to guest.')
             else go('account')
           }}
           pdf={trip && (() => void run(() => pdf(trip)))} csv={trip && (() => csv(trip))} installable={Boolean(installPrompt)}

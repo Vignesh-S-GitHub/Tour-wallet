@@ -223,8 +223,8 @@ export function SettingsView({ theme, name, avatar, editName, setTheme, open, lo
             : <p>Using TourWallet as a guest</p>}</div>
       </div>
       <SettingRow icon={<UserRound size={19}/>} title={name ? 'Edit display name' : 'Add your name'} detail="The name shown in your greeting" onClick={editName}/>
-      <SettingRow icon={<UserRound size={19}/>} title={account ? 'Sign out to guest' : 'Sign in or create an account'} detail={account ? 'Switch to your guest workspace' : 'Use a username and password on this device'} onClick={accountAction}/>
-      <SettingRow icon={<UserRound size={19}/>} title={account ? 'Password recovery' : 'Forgot password?'} detail={account ? 'Generate a recovery code for this browser' : 'Reset with your saved recovery code'} onClick={recoveryAction}/>
+      <SettingRow icon={<UserRound size={19}/>} title={account?.cloud ? 'Sign out to guest' : account ? 'Move account online' : 'Sign in or create an account'} detail={account?.cloud ? 'Switch to your guest workspace' : 'Use your account across devices'} onClick={accountAction}/>
+      <SettingRow icon={<UserRound size={19}/>} title={account ? 'Password recovery' : 'Forgot password?'} detail={account ? 'Generate a one-time recovery code' : 'Reset with your saved recovery code'} onClick={recoveryAction}/>
     </div></section>
     <section className="settings-appearance"><div className="panel settings-card">
       <div className="setting-row"><span className="tile-icon mint"><Settings size={18}/></span><span className="row-title"><b>Theme</b></span><div className="segments"><button aria-label="Light theme" aria-pressed={theme === 'light'} className={theme === 'light' ? 'selected' : ''} onClick={() => setTheme('light')}><Sun size={17}/> Light</button><button aria-label="Dark theme" aria-pressed={theme === 'dark'} className={theme === 'dark' ? 'selected' : ''} onClick={() => setTheme('dark')}><Moon size={17}/> Dark</button></div></div>

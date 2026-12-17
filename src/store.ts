@@ -1,8 +1,10 @@
-import Dexie, { liveQuery, type Subscription, type Table } from 'dexie'
+import Dexie, { type Table } from 'dexie'
 import { create } from 'zustand'
-import { accountSession, checkPassword, issueRecoveryCode, normalizeUsername, passwordAccount, passwordCredentials, recoveryDigest, type Account } from './accounts'
+import { accountSession, checkPassword, cloudDisplayName, cloudRecovery, cloudRegister, cloudReset, cloudSignIn, cloudSignOut, cloudVerify,
+  issueRecoveryCode, normalizeUsername, passwordCredentials, readCloudSession, recoveryDigest, saveCloudSession,
+  type CloudIdentity, type CloudSession, type LegacyAccount, type MigrationProof } from './accounts'
 import { inviteFor, mergeRoster, parseExchange, replyFor, validatedTrip, type Exchange } from './invitations'
-import { closeLiveRoster, derivePaymentToken, fetchTripChanges, joinLiveRoster, newLiveRoster, newPaymentSeed, publishPayment, publishRoster, publishTripChange, readPayment, registerSharingAccount, startTripSync, type PaymentRef } from './live-roster'
+import { closeLiveRoster, derivePaymentToken, fetchTripChanges, joinLiveRoster, newLiveRoster, newPaymentSeed, publishPayment, publishRoster, publishTripChange, readPayment, liveRoomId, startTripSync, type PaymentRef } from './live-roster'
 import { qrPhotoUrl } from './qr-photo'
 import { paymentLimit } from './finance'
 import { type Activity, type Attachment, type Expense, type Payment, type Person, type Trip, uid } from './model'
@@ -21,20 +23,20 @@ type Action =
   | { type: 'report'; value: Payment }
   | { type: 'confirm'; value: string }
   | { type: 'withdraw'; value: string }
-type Profile = { id: string; name: string; displayName?: string; theme: 'light' | 'dark'; active: string; paymentSeed?: string; sharingCredential?: string; sharingEnrolled?: boolean }
-type Identity = Pick<Account, 'id' | 'username'>
+type Profile = { id: string; name: string; displayName?: string; theme: 'light' | 'dark'; active: string; paymentSeed?: string }
+type Identity = Pick<CloudIdentity, 'id' | 'username'> & { cloud?: boolean }
 type StoredTrip = Trip & { workspace: string }
-type State = { ready: boolean; trips: Trip[]; profile: Profile; account?: Identity; online: boolean }
+type State = { ready: boolean; trips: Trip[]; profile: Profile; account?: Identity; online: boolean; hasLegacyAccounts: boolean }
 const isLegacyDemo = (trip: Trip & { demo?: boolean; example?: boolean }) => trip.demo === true || trip.example === true
 const guestKey = 'profile'
-const sessionKey = 'tourwallet-account-v2'
+const legacySessionKey = 'tourwallet-account-v2'
 export const welcomeKey = 'tourwallet-welcomed-v2'
 const accountKey = (id: string) => 'account:' + id
 const defaultProfile = (id: string, name = 'Guest'): Profile => ({ id, name, theme: 'light', active: '' })
 
 class LocalDatabase extends Dexie {
   workspaceTrips!: Table<StoredTrip, [string, string]>
-  accounts!: Table<Account, string>
+  accounts!: Table<LegacyAccount, string>
   settings!: Table<{ key: string; value: Profile }, string>
   constructor() {
     super('tourwallet-v2')
@@ -42,9 +44,10 @@ class LocalDatabase extends Dexie {
   }
 }
 const db = new LocalDatabase()
-let sessionObserver: Subscription | undefined
+let cloudSession: CloudSession | undefined
+let sessionCheck: Promise<void> | undefined
 export const useStore = create<State>(() => ({
-  ready: false, trips: [], profile: defaultProfile(''), online: navigator.onLine,
+  ready: false, trips: [], profile: defaultProfile(''), online: navigator.onLine, hasLegacyAccounts: false,
 }))
 const visibleTrips = (workspace: string) => db.workspaceTrips.where('workspace').equals(workspace)
 
@@ -128,6 +131,13 @@ function checkedDisplayName(value: string) {
 
 export async function setDisplayName(value: string) {
   const name = checkedDisplayName(value)
+  const session = cloudSession
+  if (session) {
+    await cloudDisplayName(session.token, name)
+    if (cloudSession?.token !== session.token) return
+    cloudSession = { ...session, account: { ...session.account, displayName: name } }
+    saveCloudSession(cloudSession)
+  }
   await setProfile({ displayName: name, name })
 }
 
@@ -143,30 +153,53 @@ export async function setProfile(change: Partial<Omit<Profile, 'id'>>) {
   if (useStore.getState().profile.id === profile.id) useStore.setState({ profile: next })
 }
 
-async function openWorkspace(account?: Account) {
-  sessionObserver?.unsubscribe()
-  sessionObserver = undefined
+async function openWorkspace(account?: Identity, displayName?: string, roomSeed?: string) {
   const key = account ? accountKey(account.id) : guestKey
   const profile = await db.transaction('rw', db.settings, async () => {
     const saved = await db.settings.get(key)
-    if (saved) return saved.value
-    const value = defaultProfile(account?.id || uid(), account?.username)
-    await db.settings.add({ key, value })
+    if (saved && (!displayName || saved.value.displayName === displayName && saved.value.paymentSeed === roomSeed)) return saved.value
+    const base = saved?.value || defaultProfile(account?.id || uid(), account?.username)
+    const value = displayName ? { ...base, displayName, name: displayName, paymentSeed: roomSeed } : base
+    await db.settings.put({ key, value })
     return value
   })
-  useStore.setState({ account: account && { id: account.id, username: account.username }, profile, trips: [] })
+  useStore.setState({ account, profile, trips: [] })
   await refresh(profile.id)
-  if (account && useStore.getState().account?.id === account.id) {
-    const session = accountSession(account)
-    sessionObserver = liveQuery(() => db.accounts.get(account.id)).subscribe({
-      next: current => {
-        if (sessionStorage.getItem(sessionKey) === session && (!current || accountSession(current) !== session)) {
-          void signOut().catch(() => {})
-        }
-      },
-    })
-  }
 }
+
+async function openCloudWorkspace(session: CloudSession) {
+  const { account } = session
+  await openWorkspace({ id: account.id, username: account.username, cloud: true }, account.displayName, account.roomSeed)
+}
+
+function rememberSession(session?: CloudSession) {
+  cloudSession = session
+  saveCloudSession(session)
+}
+
+export function validateAccountSession() {
+  if (!cloudSession || !navigator.onLine) return Promise.resolve()
+  if (sessionCheck) return sessionCheck
+  const session = cloudSession
+  sessionCheck = (async () => {
+    try {
+      const fresh = await cloudVerify(session.token)
+      if (cloudSession?.token !== session.token) return
+      rememberSession({ ...fresh, token: session.token })
+      if (useStore.getState().profile.displayName !== fresh.account.displayName) {
+        await setProfile({ displayName: fresh.account.displayName, name: fresh.account.displayName })
+      }
+    } catch (error) {
+      if (errorStatus(error) === 401 && cloudSession?.token === session.token) {
+        rememberSession()
+        await openWorkspace()
+      }
+    }
+  })().finally(() => { sessionCheck = undefined })
+  return sessionCheck
+}
+
+const errorStatus = (error: unknown) => (error as { status?: number })?.status
 
 async function clearRetiredWorkspace() {
   sessionStorage.removeItem('tourwallet-account')
@@ -182,97 +215,131 @@ async function clearRetiredWorkspace() {
 
 export async function start() {
   await clearRetiredWorkspace()
-  const session = sessionStorage.getItem(sessionKey)
-  const account = session ? await db.accounts.get(session.split(':', 1)[0]) : undefined
-  const current = account && accountSession(account) === session ? account : undefined
-  if (!current) sessionStorage.removeItem(sessionKey)
-  await openWorkspace(current)
-  useStore.setState({ ready: true })
+  const session = readCloudSession()
+  if (session) {
+    rememberSession(session)
+    await openCloudWorkspace(session)
+    if (navigator.onLine) await validateAccountSession()
+  } else {
+    rememberSession()
+    const legacy = sessionStorage.getItem(legacySessionKey)
+    const row = legacy ? await db.accounts.get(legacy.split(':', 1)[0]) : undefined
+    const account = row && accountSession(row) === legacy ? { id: row.id, username: row.username } : undefined
+    if (!account) sessionStorage.removeItem(legacySessionKey)
+    await openWorkspace(account)
+  }
+  useStore.setState({ ready: true, hasLegacyAccounts: (await db.accounts.count()) > 0 })
+}
+
+async function migrationProof(legacy: LegacyAccount): Promise<MigrationProof | undefined> {
+  const [trips, saved] = await Promise.all([visibleTrips(legacy.id).toArray(), db.settings.get(accountKey(legacy.id))])
+  const live = trips.map(trip => trip.liveRoster).filter(room => room?.published && !room.closed)
+  const room = live.find(candidate => candidate?.memberToken) || live.find(candidate => candidate?.ownerToken)
+  const credential = room?.memberToken || room?.ownerToken
+  if (room && credential) return { room: await liveRoomId(room.code), credential, seed: saved?.value.paymentSeed }
+}
+
+async function moveLocalWorkspace(previous: string, next: string) {
+  await db.transaction('rw', db.workspaceTrips, db.settings, db.accounts, async () => {
+    if (previous !== next) {
+      const mapId = (id: string) => id === previous ? next : id
+      const mapShares = (items: Record<string, number>) => Object.fromEntries(Object.entries(items).map(([id, value]) => [mapId(id), value]))
+      const trips = await visibleTrips(previous).toArray()
+      for (const trip of trips) {
+        await db.workspaceTrips.add({ ...trip, workspace: next, owner: mapId(trip.owner), liveRoster: undefined, shareKey: undefined, sharedSequence: undefined,
+          members: trip.members.map(member => ({ ...member, id: mapId(member.id) })),
+          expenses: trip.expenses.map(expense => ({ ...expense, payer: mapId(expense.payer), shares: mapShares(expense.shares),
+            weights: expense.weights && mapShares(expense.weights) })),
+          payments: trip.payments.map(payment => ({ ...payment, from: mapId(payment.from), to: mapId(payment.to) })) })
+        await db.workspaceTrips.delete([previous, trip.id])
+      }
+      const saved = await db.settings.get(accountKey(previous))
+      if (saved) {
+        await db.settings.put({ key: accountKey(next), value: { ...saved.value, id: next } })
+        await db.settings.delete(accountKey(previous))
+      }
+    }
+    await db.accounts.delete(previous)
+  })
 }
 
 export async function useAccount(mode: 'register' | 'login', value: string, password: string, name = '') {
   const username = normalizeUsername(value)
-  let account: Account
+  const legacy = await db.accounts.where('username').equals(username).first()
+  let session: CloudSession
   if (mode === 'register') {
-    const displayName = checkedDisplayName(name)
-    account = await passwordAccount(username, password)
-    try {
-      await db.transaction('rw', db.accounts, db.settings, async () => {
-        await db.accounts.add(account)
-        await db.settings.add({ key: accountKey(account.id), value: { ...defaultProfile(account.id, displayName), displayName } })
-      })
-    }
-    catch (error) {
-      if (error instanceof Error && error.name === 'ConstraintError') throw new Error('That username is already registered on this device.')
-      throw error
-    }
+    if (legacy) throw new Error('Sign in with your existing password to move this account online.')
+    session = await cloudRegister(username, password, checkedDisplayName(name))
   } else {
-    const found = await db.accounts.where('username').equals(username).first()
-    if (!found || !await checkPassword(found, password)) throw new Error('Check your username and password. Accounts are created on this device.')
-    account = found
+    try {
+      session = await cloudSignIn(username, password)
+    } catch (error) {
+      if (errorStatus(error) !== 401 || !legacy || !await checkPassword(legacy, password)) throw error
+      const saved = (await db.settings.get(accountKey(legacy.id)))?.value
+      const displayName = (saved && profileName(saved, legacy)) || username
+      session = await cloudRegister(username, password, displayName, await migrationProof(legacy))
+      await moveLocalWorkspace(legacy.id, session.account.id)
+      useStore.setState({ hasLegacyAccounts: (await db.accounts.count()) > 0 })
+    }
   }
-  sessionStorage.setItem(sessionKey, accountSession(account))
-  await openWorkspace(account)
+  sessionStorage.removeItem(legacySessionKey)
+  rememberSession(session)
+  await openCloudWorkspace(session)
+  return session.recoveryCode
+}
+
+export async function openLegacyAccount(value: string, password: string) {
+  const row = await db.accounts.where('username').equals(normalizeUsername(value)).first()
+  if (!row || !await checkPassword(row, password)) throw new Error('Check the username and password for this browser’s account.')
+  if (cloudSession) await signOut()
+  sessionStorage.setItem(legacySessionKey, accountSession(row))
+  await openWorkspace({ id: row.id, username: row.username })
 }
 
 export async function setRecoveryCode(password: string) {
-  const identity = useStore.getState().account
-  const account = identity && await db.accounts.get(identity.id)
-  if (!account || !await checkPassword(account, password)) {
-    throw new Error('Enter the current password for this account.')
+  if (!cloudSession) {
+    const identity = useStore.getState().account
+    const legacy = identity && await db.accounts.get(identity.id)
+    if (!legacy || !await checkPassword(legacy, password)) throw new Error('Enter the current password for this account.')
+    const recovery = await issueRecoveryCode(legacy.id)
+    await db.accounts.update(legacy.id, { recoveryHash: recovery.recoveryHash })
+    return recovery.code
   }
-  const recovery = await issueRecoveryCode(account.id)
-  await db.transaction('rw', db.accounts, async () => {
-    const saved = await db.accounts.get(account.id)
-    if (!saved || useStore.getState().account?.id !== account.id ||
-        accountSession(saved) !== accountSession(account) || saved.recoveryHash !== account.recoveryHash) {
-      throw new Error('Account settings changed. Sign in and try again.')
-    }
-    await db.accounts.update(account.id, { recoveryHash: recovery.recoveryHash })
-  })
-  return recovery.code
+  return (await cloudRecovery(cloudSession, password)).code
 }
 
 export async function resetAccountPassword(value: string, code: string, password: string) {
-  const account = await db.accounts.where('username').equals(normalizeUsername(value)).first()
-  const invalidCode = () => new Error('That username and recovery code don’t match on this browser.')
-  if (!account?.recoveryHash || await recoveryDigest(account.id, code) !== account.recoveryHash) throw invalidCode()
-  const [credentials, recovery] = await Promise.all([passwordCredentials(password), issueRecoveryCode(account.id)])
-  await db.transaction('rw', db.accounts, async () => {
-    const saved = await db.accounts.get(account.id)
-    if (!saved || saved.recoveryHash !== account.recoveryHash) throw invalidCode()
-    await db.accounts.update(account.id, { ...credentials, recoveryHash: recovery.recoveryHash, sessionVersion: uid() })
-  })
-  if (useStore.getState().account?.id === account.id) await signOut()
-  return recovery.code
+  const username = normalizeUsername(value)
+  try {
+    const reset = await cloudReset(username, code, password)
+    if (cloudSession?.account.id === reset.accountId) await signOut()
+    return reset.code
+  } catch (error) {
+    if (errorStatus(error) !== 401) throw error
+    const legacy = await db.accounts.where('username').equals(username).first()
+    if (!legacy?.recoveryHash || await recoveryDigest(legacy.id, code) !== legacy.recoveryHash) throw error
+    const [credentials, recovery] = await Promise.all([passwordCredentials(password), issueRecoveryCode(legacy.id)])
+    await db.transaction('rw', db.accounts, async () => {
+      const saved = await db.accounts.get(legacy.id)
+      if (!saved || saved.recoveryHash !== legacy.recoveryHash) throw error
+      await db.accounts.update(legacy.id, { ...credentials, recoveryHash: recovery.recoveryHash, sessionVersion: uid() })
+    })
+    if (useStore.getState().account?.id === legacy.id) await signOut()
+    return recovery.code
+  }
 }
 
 export async function sharingCredential() {
-  const { account, profile } = useStore.getState()
-  if (!account) throw new Error('Sign in to open this invitation.')
-  const key = accountKey(account.id)
-  const value = await db.transaction('rw', db.settings, async () => {
-    const saved = (await db.settings.get(key))?.value || profile
-    if (saved.sharingCredential) return saved
-    const next = { ...saved, sharingCredential: newPaymentSeed() }
-    await db.settings.put({ key, value: next })
-    return next
-  })
-  const token = value.sharingCredential!
-  if (!value.sharingEnrolled) {
-    await registerSharingAccount(account.id, token)
-    await db.transaction('rw', db.settings, async () => {
-      const saved = await db.settings.get(key)
-      if (saved?.value.sharingCredential === token) await db.settings.put({ key, value: { ...saved.value, sharingEnrolled: true } })
-    })
-  }
-  if (useStore.getState().account?.id !== account.id) throw new Error('Sign in to open this invitation.')
-  return token
+  if (!cloudSession || cloudSession.expiresAt <= Date.now()) throw new Error('Sign in to open this invitation.')
+  return cloudSession.token
 }
 
 export async function signOut() {
-  sessionStorage.removeItem(sessionKey)
+  const session = cloudSession
+  rememberSession()
+  sessionStorage.removeItem(legacySessionKey)
   await openWorkspace()
+  if (session && navigator.onLine) await cloudSignOut(session.token).catch(() => {})
 }
 
 const sharedActions = new Set(['trip', 'expense', 'delete_expense', 'activity', 'delete_activity', 'report', 'confirm', 'withdraw', 'member_name'])
@@ -621,7 +688,7 @@ function verifyInvitation(existing: Trip, invitation: Extract<Exchange, { kind: 
 
 export async function joinTrip(exchange: Extract<Exchange, { kind: 'invite' }>, name: string) {
   const { account, profile } = useStore.getState()
-  if (exchange.liveCode && !account) throw new Error('Sign in to join this invitation.')
+  if (exchange.liveCode && !account?.cloud) throw new Error('Sign in to join this invitation.')
   const workspace = profile.id
   const source = exchange.trip
   const existing = await db.workspaceTrips.get([workspace, source.id])

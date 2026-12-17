@@ -6,19 +6,19 @@ TourWallet is a mobile-first PWA for trip budgeting, expense splitting, advances
 
 ## Accounts and trip data
 
-- Create an account with a display name, username and password, or continue as a guest. Edit your display name in **Settings & Backup**. Each account and the guest workspace have their own trips and preferences in this browser. Use **Settings & Backup** to switch between them.
-- Password verification uses a salted PBKDF2 verifier on the device. Accounts and passwords do not travel across devices. Export a JSON backup to move trip records to another browser or account.
-- Settings shows the signed-in username. From **Settings & Backup → Password recovery**, confirm your current password and save a recovery code. **Forgot password?** accepts that code once on the browser holding the account and issues a replacement. A password reset closes existing sessions for the account and keeps its trips. Recovery codes are separate from trip backups.
+- Create an account with a display name, username and password, or continue as a guest. Your username and display name work across devices. Private trips, preferences and guest data stay in each browser. Export a JSON backup to move private trips.
+- Cloudflare D1 stores account records, protected password verifiers, recovery code digests and hashes of session tokens. Save the recovery code shown at signup. **Settings & Backup → Password recovery** generates a replacement after confirming your password. **Forgot password?** accepts a recovery code from any device, issues a replacement and revokes previous sign-in sessions.
+- To upgrade a browser-only account, sign in on the browser where it was created using your existing username and password. Existing private trips stay on that device.
 - Open **Trip Overview → Delete trip** to remove a trip and its records from your workspace. Keep a separate backup if you need to restore it later.
 
 ## Cross-device group invitations
 
 1. In an organizer’s trip, open **Members & Invitations → Share trip invitation** and send the short link or trip code privately to your travelers.
-2. Each traveler signs in or creates an account before opening and joining a live invitation. Return to **My Trips** using the same account in the same browser. Organizers can still create private trips as guests. Members who open a shared trip online see the same trip details, names, shared expenses, splits, advances, payment status and itinerary edits.
+2. Each traveler signs in or creates an account before opening and joining a live invitation. On a new device, sign in and reopen the invitation to connect to the shared trip under the same member name. Organizers can still create private trips as guests. Members who open a shared trip online see the same trip details, names, shared expenses, splits, advances, payment status and itinerary edits.
 3. Online changes are pushed to open devices. Saved trips catch up automatically after reconnecting or returning to the foreground. Shared trips can be read offline and edited when connected. Local trips remain editable offline.
 4. Travelers who already joined before account-only invitations can keep using their saved membership on that browser.
 
-Cloudflare Workers and D1 store the encrypted baseline, roster, changes and shared payment profiles. A Durable Object signals open browsers when there is a change. Each group edit is saved in order and checked against its authenticated traveler. Passwords, personal expenses, receipts and expense notes stay on the device. The service checks a registered account credential for new joins and a separate room credential for private reads, live events and changes. Exported backups keep local trip records without live invitation credentials. Deleting the organizer’s trip online closes the invitation and clears the shared records and QR photos from the service. Travelers keep their saved copies.
+Cloudflare Workers and D1 store the encrypted baseline, roster, changes and shared payment profiles. A Durable Object signals open browsers when there is a change. Each group edit is saved in order and checked against its authenticated traveler. The browser sends a PBKDF2-derived proof over HTTPS. The Worker protects its verifier with a per-account salt and a Worker secret. Personal expenses, receipts and expense notes stay on the device. The service checks an active cloud session for new joins and a separate room credential for private reads, live events and changes. Exported backups keep local trip records without live invitation credentials. Deleting the organizer’s trip online closes the invitation and clears the shared records and QR photos from the service. Travelers keep their saved copies.
 
 For offline sharing, use **Download file**. Travelers can then send a join reply, which the organizer can accept from **Members & Invitations**.
 
@@ -34,7 +34,7 @@ npm run dev
 
 Run `npm run build` and `npm run preview` to check the production PWA. Open it once online before testing offline reload or using the browser’s install option. The GitHub Actions workflow builds and publishes the static app on pushes to `main` when GitHub Pages uses GitHub Actions as its publishing source.
 
-The roster API runs from `worker/roster.mjs` with the D1 schema in `worker/schema.sql`. Bind the database as `DB`, set `APP_ORIGIN` to the exact Pages origin, and configure a write rate-limit binding named `WRITE_LIMIT`. Bind the SQLite Durable Object class `TripEvents` as `TRIP_EVENTS`. To use a different Worker, set `VITE_ROSTER_API` to its base URL when building the frontend.
+The roster and account API runs from `worker/roster.mjs` and imports `worker/accounts.mjs`. Apply `worker/schema.sql` followed by `worker/accounts.sql` to D1. Bind the database as `DB`, set `APP_ORIGIN` to the exact Pages origin, and configure the rate-limit binding `WRITE_LIMIT`. Set `AUTH_PEPPER` to a randomly generated secret of at least 32 bytes and preserve it across deployments. Bind the SQLite Durable Object class `TripEvents` as `TRIP_EVENTS`. To use a different Worker, set `VITE_ROSTER_API` to its base URL when building the frontend.
 
 ## Money and exports
 

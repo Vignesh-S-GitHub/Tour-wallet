@@ -1,16 +1,17 @@
-export type Account = {
+import { accountRequest } from './live-roster'
+
+export type LegacyAccount = {
   id: string; username: string; salt: Uint8Array<ArrayBuffer>; verifier: Uint8Array<ArrayBuffer>
   recoveryHash?: string; sessionVersion?: string
 }
 
 const encoder = new TextEncoder()
-const usernamePattern = /^[a-z0-9_-]{3,32}$/
 
 export function normalizeUsername(value: string) {
   return value.trim().toLowerCase()
 }
 
-async function deriveVerifier(password: string, salt: Account['salt']) {
+async function deriveVerifier(password: string, salt: LegacyAccount['salt']) {
   const key = await crypto.subtle.importKey('raw', encoder.encode(password), 'PBKDF2', false, ['deriveBits'])
   return new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: 600_000 }, key, 256))
 }
@@ -21,12 +22,7 @@ export async function passwordCredentials(password: string) {
   return { salt, verifier: await deriveVerifier(password, salt) }
 }
 
-export async function passwordAccount(username: string, password: string): Promise<Account> {
-  if (!usernamePattern.test(username)) throw new Error('Use 3–32 letters, numbers, underscores or hyphens for your username.')
-  return { id: crypto.randomUUID(), username, ...await passwordCredentials(password) }
-}
-
-export async function checkPassword(account: Account, password: string) {
+export async function checkPassword(account: LegacyAccount, password: string) {
   if (password.length > 128 || account.verifier?.length !== 32 || account.salt?.length !== 16) return false
   const verifier = await deriveVerifier(password, account.salt)
   let differences = 0
@@ -50,6 +46,61 @@ export async function issueRecoveryCode(accountId: string) {
   return { code: raw.match(/.{4}/g)!.join('-').toUpperCase(), recoveryHash: (await recoveryDigest(accountId, raw))! }
 }
 
-export function accountSession(account: Account) {
+export function accountSession(account: LegacyAccount) {
   return account.sessionVersion ? account.id + ':' + account.sessionVersion : account.id
+}
+
+
+export type CloudIdentity = { id: string; username: string; displayName: string; roomSeed: string; hasRecovery: boolean }
+export type CloudSession = { account: CloudIdentity; token: string; expiresAt: number; recoveryCode?: string }
+export type MigrationProof = { room: string; credential: string; seed?: string }
+
+const sessionKey = 'tourwallet-cloud-session'
+export function readCloudSession(): CloudSession | undefined {
+  try {
+    const value = JSON.parse(sessionStorage.getItem(sessionKey) || 'null') as CloudSession | null
+    if (value?.expiresAt && value.expiresAt > Date.now() && value.account?.id && value.token) return value
+  } catch { /* A stale or invalid cache is ignored. */ }
+}
+export function saveCloudSession(session?: CloudSession) {
+  if (session) {
+    const { account, token, expiresAt } = session
+    sessionStorage.setItem(sessionKey, JSON.stringify({ account, token, expiresAt }))
+  } else sessionStorage.removeItem(sessionKey)
+}
+
+async function passwordProof(username: string, password: string, newPassword = false) {
+  if (password.length > 128 || (newPassword && password.length < 10)) {
+    throw new Error('Use a password between 10 and 128 characters.')
+  }
+  const salt = encoder.encode('TourWallet online password v1:' + username)
+  return hex(await deriveVerifier(password, salt))
+}
+
+export async function cloudSignIn(username: string, password: string) {
+  return accountRequest<CloudSession>('login', 'POST', { username, proof: await passwordProof(username, password) })
+}
+
+export async function cloudRegister(username: string, password: string, displayName: string, migration?: MigrationProof) {
+  return accountRequest<CloudSession>('register', 'POST', { username, displayName, migration, proof: await passwordProof(username, password, true) })
+}
+
+export function cloudVerify(token: string) {
+  return accountRequest<Pick<CloudSession, 'account' | 'expiresAt'>>('session', 'GET', undefined, token)
+}
+
+export function cloudSignOut(token: string) {
+  return accountRequest('logout', 'POST', undefined, token)
+}
+
+export async function cloudRecovery(session: CloudSession, password: string) {
+  return accountRequest<{ code: string }>('recovery', 'POST', { proof: await passwordProof(session.account.username, password) }, session.token)
+}
+
+export async function cloudReset(username: string, code: string, password: string) {
+  return accountRequest<{ code: string; accountId: string }>('reset', 'POST', { username, code, proof: await passwordProof(username, password, true) })
+}
+
+export function cloudDisplayName(token: string, displayName: string) {
+  return accountRequest('profile', 'POST', { displayName }, token)
 }

@@ -30,13 +30,16 @@ export function newLiveRoster(): LiveRoster {
 export function isLiveCode(value: string) {
   return uuidCode.test(value) && base64(decodeBase64(value)) === value
 }
-async function endpoint(code: string, path: string) {
+export async function liveRoomId(code: string) {
   if (!isLiveCode(code)) throw new Error('Enter a valid TourWallet trip code.')
   const hash = await crypto.subtle.digest('SHA-256', encoder.encode('TourWallet/v2/' + code))
-  return service.replace(/\/$/, '') + '/v2/rooms/' + base64(new Uint8Array(hash)) + path
+  return base64(new Uint8Array(hash))
 }
-async function requestJson<T>(url: string, method: string, body?: unknown, roomToken?: string, accountToken?: string): Promise<T> {
-  if (!navigator.onLine) throw new Error('Go online to update the shared trip.')
+async function endpoint(code: string, path: string) {
+  return service.replace(/\/$/, '') + '/v2/rooms/' + await liveRoomId(code) + path
+}
+async function requestJson<T>(url: string, method: string, body?: unknown, roomToken?: string, accountToken?: string, serviceLabel = 'trip'): Promise<T> {
+  if (!navigator.onLine) throw new Error(serviceLabel === 'account' ? 'Connect to the internet to manage your account.' : 'Go online to update the shared trip.')
   const headers = new Headers()
   if (body !== undefined) headers.set('Content-Type', 'application/json')
   if (roomToken) headers.set('Authorization', 'Bearer ' + roomToken)
@@ -45,9 +48,9 @@ async function requestJson<T>(url: string, method: string, body?: unknown, roomT
   try {
     result = await fetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body),
       cache: 'no-store', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(12_000) })
-  } catch { throw new Error('Could not reach the trip service. Check your connection and try again.') }
+  } catch { throw new Error('Could not reach the ' + serviceLabel + ' service. Check your connection and try again.') }
   const data = await result.json().catch(() => null)
-  if (!result.ok || !data) throw Object.assign(new Error(data?.error || 'The trip service is temporarily unavailable.'), { status: result.status })
+  if (!result.ok || !data) throw Object.assign(new Error(data?.error || 'The ' + serviceLabel + ' service is temporarily unavailable.'), { status: result.status })
   return data as T
 }
 
@@ -55,8 +58,8 @@ async function request<T>(code: string, path: string, method: string, body?: unk
   return requestJson<T>(await endpoint(code, path), method, body, roomToken, accountToken)
 }
 
-export async function registerSharingAccount(id: string, token: string) {
-  await requestJson(service.replace(/\/$/, '') + '/v2/sharing-accounts', 'POST', { accountId: id }, undefined, token)
+export function accountRequest<T>(action: string, method: 'GET' | 'POST', body?: unknown, token?: string) {
+  return requestJson<T>(service.replace(/\/$/, '') + '/v3/account/' + action, method, body, token, undefined, 'account')
 }
 
 const keyFor = (code: string) => crypto.subtle.importKey('raw', decodeBase64(code), 'AES-GCM', false, ['encrypt', 'decrypt'])
