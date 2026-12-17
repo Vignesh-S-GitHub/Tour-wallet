@@ -5,7 +5,7 @@ import test from 'node:test'
 import worker from './roster.mjs'
 
 const origin = 'https://test.example'
-const route = '/v1/rooms/' + 'a'.repeat(43)
+const route = '/v2/rooms/' + 'a'.repeat(43)
 const owner = 'o'.repeat(43)
 const member = 'm'.repeat(43)
 const intent = '3de110e7-3dde-11ec-9f8a-fb01f4a3c11b'
@@ -31,7 +31,7 @@ function fixture() {
     },
     TRIP_EVENTS: { idFromName: id => id, get: () => ({ fetch: () => Promise.resolve(broadcasts.push('changed')) }) },
   }
-  const send = (method, path = '', body, token) => worker.fetch(new Request(origin + route + path, {
+  const send = (method, path = '', body, token, prefix = route) => worker.fetch(new Request(origin + prefix + path, {
     method, headers: { Origin: origin, ...(token ? { Authorization: 'Bearer ' + token } : {}) },
     body: body === undefined ? undefined : JSON.stringify(body),
   }), env, { waitUntil() {} })
@@ -41,6 +41,8 @@ function fixture() {
 test('a shared edit is authenticated, ordered, replayable, idempotent, and removed on close', async () => {
   const { send, broadcasts } = fixture()
   const creation = { owner: 'organizer', snapshot: 'ciphertext', members: [{ id: 'organizer', body: 'name' }] }
+  assert.equal((await send('PUT', '', creation, owner, route.replace('/v2/', '/v1/'))).status, 410)
+  assert.equal((await send('GET', '', undefined, undefined, route.replace('/v2/', '/v1/'))).status, 410)
   assert.equal((await send('PUT', '', creation, owner)).status, 200)
   assert.equal((await (await send('GET', '/sync')).json()).active, false)
   assert.equal((await send('PUT', '/sync', { snapshot: 'current' }, member)).status, 403)

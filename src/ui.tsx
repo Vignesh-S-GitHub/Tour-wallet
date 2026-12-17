@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
-import { ArrowDownLeft, ArrowRight, ArrowUpRight, BedDouble, CalendarDays, CarFront, ChevronRight, CircleHelp, Coffee, Compass, IndianRupee, MapPin, Plane, ShoppingBag, UsersRound, Wallet, X } from 'lucide-react'
+import { ArrowDownLeft, ArrowRight, ArrowUpRight, BedDouble, CalendarDays, CarFront, ChevronRight, CircleHelp, Coffee, Compass, IndianRupee, MapPin, Plane, ShoppingBag, UserRound, UsersRound, Wallet, X } from 'lucide-react'
 import { asset, dateText, inr, status, tripDays, type Category, type Expense, type Person, type Trip } from './model'
 import { ledger } from './finance'
 
@@ -9,7 +9,11 @@ export const colors = ['#08795b', '#2da786', '#7ab5a2', '#c9a453', '#8e78b8', '#
 export const categoryClass = (category: Category) => 'cat-' + Object.keys(categoryIcons).indexOf(category)
 
 export function Avatar({ member, size = 36 }: { member?: Person; size?: number }) {
-  return <span className="avatar" style={{ width: size, height: size }}>{member?.avatar ? <img src={asset(member.avatar)} alt="" /> : (member?.name || 'Guest').slice(0, 2).toUpperCase()}</span>
+  const initials = member?.name.trim().match(/^[^\s]+/u)?.[0]
+  return <span className="avatar" aria-hidden="true" style={{ width: size, height: size }}>
+    {member?.avatar ? <img src={asset(member.avatar)} alt=""/> :
+      initials ? Array.from(initials).slice(0, 2).join('').toUpperCase() : <UserRound size={Math.round(size / 2)}/>}
+  </span>
 }
 export function Brand() {
   return <span className="brand"><span className="brand-symbol"><img src={asset('logo-mark-128')} alt="" /></span><span>Tour<span>Wallet</span><small>Plan Together. Spend Smarter.</small></span></span>
@@ -19,12 +23,14 @@ export function TripHero({ trip, onOpen, variant = 'standard' }: { trip: Trip; o
   return <section className={'trip-hero trip-hero--' + variant} style={{ backgroundImage: 'linear-gradient(0deg,#062a24 0%,#082b22a8 32%,transparent 76%),url("' + asset(trip.image) + '")' }}>
     <div className="hero-footer">
       <div>
-        {variant !== 'compact' && (trip.example || state === 'Ongoing') && <span className="hero-active"><Plane size={13}/>{trip.example ? 'Sample trip' : 'Active trip'}</span>}
+        {variant !== 'compact' && state === 'Ongoing' && <span className="hero-active"><Plane size={13}/> Active trip</span>}
         <h2>{trip.name}</h2>
         <div className="hero-meta"><span><UsersRound size={16}/>{trip.members.length} {trip.members.length === 1 ? 'member' : 'members'}</span><span><CalendarDays size={15}/>{tripDays(trip)}</span><span className="hero-location"><MapPin size={14}/>{trip.destination}</span></div>
       </div>
-      {onOpen && <button type="button" className="hero-button" onClick={onOpen} aria-label="Open trip overview"><ArrowRight size={19}/></button>}
-      <span className="hero-status">{state}</span>
+      <div className="hero-aside">
+        {onOpen && <button type="button" className="hero-button" onClick={onOpen} aria-label="Open trip overview"><ArrowRight size={19}/></button>}
+        <span className="hero-status">{state}</span>
+      </div>
     </div>
   </section>
 }

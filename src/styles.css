@@ -116,10 +116,10 @@ a { color: inherit; text-decoration: none; }
 .hero-footer h2 { font-size: clamp(27px, 3.25vw, 45px); font-weight: 850; line-height: 1.1; letter-spacing: -.04em; margin: 6px 0 10px; }
 .hero-meta { display: flex; flex-wrap: wrap; column-gap: 14px; row-gap: 5px; font-size: 11px; color: #f0f8f2; font-weight: 650; }
 .hero-meta span { display: inline-flex; align-items: center; gap: 5px; }
-.hero-status { order: 2; flex: 0 0 auto; }
+.hero-aside { display: grid; justify-items: end; gap: 8px; flex: 0 0 auto; }
 .hero-footer > div { min-width: 0; }
 .hero-footer h2 { overflow-wrap: anywhere; }
-.hero-button { position: absolute; right: 0; bottom: 38px; display: grid; place-items: center; width: 43px; height: 43px; border-radius: 50%; border: 1px solid #d3eee1a6; color: white; background: #173e359e; }
+.hero-button { display: grid; place-items: center; width: 43px; height: 43px; border-radius: 50%; border: 1px solid #d3eee1a6; color: white; background: #173e359e; }
 .hero-button:hover { background: #087c5a; }
 .budget-panel { padding: 18px; display: flex; flex-direction: column; justify-content: center; }
 .budget-amounts { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); text-align: center; align-items: stretch; }
@@ -363,13 +363,37 @@ input[type='checkbox'] { width: 17px; height: 17px; accent-color: #087c5a; }
 .members-banner p { font-size: 12px; }
 .invite-settings .setting-row { background: var(--mint); }
 .payment-profile-card { margin-top: 10px; }
-.settings-profile { display: flex; gap: 11px; align-items: center; padding: 13px; background-color: var(--mint); background-size: cover; background-position: center; border-radius: 14px 14px 0 0; }
-.settings-profile .tile-icon { width: 55px; height: 55px; border: 2px solid var(--surface); border-radius: 50%; }
-.settings-profile b { font-size: 17px; }
-.settings-profile p { font-size: 11px; color: var(--ink); }
+.settings-profile {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: center;
+  min-height: 106px;
+  gap: 12px;
+  padding: 16px;
+  overflow: hidden;
+  border-radius: 14px 14px 0 0;
+  background: var(--mint);
+}
+.settings-profile-art {
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 0 auto;
+  width: 66%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 52%;
+  opacity: .62;
+  mask-image: linear-gradient(to right, transparent, #000);
+}
+:root[data-theme='dark'] .settings-profile-art { opacity: .34; }
+.settings-profile .avatar { border: 2px solid var(--surface); font-size: 17px; }
+.settings-profile-copy { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.settings-profile-copy b { font-size: 17px; font-weight: 830; }
+.settings-profile-copy p { color: var(--ink); font-size: 11px; margin-top: 3px; }
+.welcome-brand { display: none; }
 .balance-banner { height: 60px; background-size: cover; background-position: center center; border-radius: 13px; margin-bottom: 7px; }
 .settlement-notice { background: var(--sand); color: var(--amber); margin-bottom: 10px; }
-.example-button { margin-top: 12px; }
 @media (max-width: 1060px) and (min-width: 781px) {
   :root { --rail: 181px; }
   .brand { font-size: 17px; gap: 6px; }
@@ -386,17 +410,18 @@ input[type='checkbox'] { width: 17px; height: 17px; accent-color: #087c5a; }
   .topbar { border-bottom: 0; background: var(--bg); }
   .top-inner { min-height: 71px; padding: 6px 15px; max-width: 595px; position: relative; gap: 8px; }
   .top-profile { display: inline-grid; }
-  .top-actions { gap: 5px; margin-left: auto; }
+  .top-actions { display: grid; justify-items: end; gap: 4px; margin-left: auto; }
   .mobile-header { display: flex; align-items: center; min-width: 0; color: var(--ink); }
   .mobile-greeting { gap: 10px; }
-  .mobile-greeting > img { width: 49px; height: 49px; border-radius: 50%; object-fit: cover; }
+  .mobile-greeting > div { min-width: 0; overflow-wrap: anywhere; }
+  .mobile-greeting .avatar { font-size: 16px; }
   .mobile-greeting h1 { font-size: 21px; line-height: 1.18; font-weight: 850; }
   .mobile-greeting p { color: var(--sub); font-size: 11.5px; margin-top: 3px; }
   .mobile-title { display: grid; grid-template-columns: 40px minmax(0,1fr); gap: 5px; width: 100%; }
   .mobile-title h1 { text-align: center; font-weight: 850; font-size: clamp(17px, 5.05vw, 23px); line-height: 1.1; }
   .view-trips .mobile-title h1 { font-size: 27px; }
   .view-settings .top-actions { min-width: 40px; }
-  .top-inner .offline-chip { position: absolute; top: 56px; right: 16px; background: var(--sand); border-radius: 6px; padding: 2px 5px; z-index: 2; }
+  .top-inner .offline-chip { grid-row: 2; background: var(--sand); border-radius: 6px; padding: 2px 5px; white-space: nowrap; }
   .desktop-page-head { display: none; }
   .brand { font-size: 18px; gap: 8px; }
   .brand-symbol { width: 37px; height: 37px; }
@@ -408,11 +433,11 @@ input[type='checkbox'] { width: 17px; height: 17px; accent-color: #087c5a; }
   .trip-hero { min-height: 177px; padding: 12px 14px; }
   .trip-hero--overview { min-height: 227px; }
   .trip-hero--compact { min-height: 143px; }
-  .hero-footer h2 { font-size: 28px; margin: 6px 26px 8px 0; }
+  .hero-footer h2 { font-size: 28px; margin: 6px 0 8px; }
   .hero-meta { font-size: 11px; gap: 4px 9px; }
   .hero-meta svg { width: 13px; }
   .hero-meta .hero-location { display: none; }
-  .hero-button { width: 32px; height: 32px; bottom: 30px; }
+  .hero-button { width: 34px; height: 34px; }
   .hero-button svg { width: 17px; }
   .hero-status { font-size: 10px; padding: 5px 8px; }
   .budget-panel { padding: 11px 8px; }
@@ -497,6 +522,7 @@ input[type='checkbox'] { width: 17px; height: 17px; accent-color: #087c5a; }
   .view-overview .toast { top: calc(12px + env(safe-area-inset-top)); bottom: auto; }
   .welcome-shell { grid-template-columns: 1fr; }
   .welcome-visual { display: none; }
+  .welcome-brand { display: grid; justify-content: center; margin-bottom: 8px; }
   .welcome-copy { justify-content: center; margin: 0 auto; width: 100%; max-width: 475px; gap: 14px; padding: 25px 17px 30px; }
   .welcome-copy h1 { max-width: 330px; margin: 0 auto; font-size: clamp(28px,8.5vw,38px); }
   .welcome-art { margin-top: 8px; }

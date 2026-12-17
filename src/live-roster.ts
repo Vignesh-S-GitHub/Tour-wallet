@@ -32,8 +32,8 @@ export function isLiveCode(value: string) {
 }
 async function endpoint(code: string, path: string) {
   if (!isLiveCode(code)) throw new Error('Enter a valid TourWallet trip code.')
-  const hash = await crypto.subtle.digest('SHA-256', decodeBase64(code))
-  return service.replace(/\/$/, '') + '/v1/rooms/' + base64(new Uint8Array(hash)) + path
+  const hash = await crypto.subtle.digest('SHA-256', encoder.encode('TourWallet/v2/' + code))
+  return service.replace(/\/$/, '') + '/v2/rooms/' + base64(new Uint8Array(hash)) + path
 }
 async function request<T>(code: string, path: string, method: string, body?: unknown, ownerToken?: string): Promise<T> {
   if (!navigator.onLine) throw new Error('Go online to update the shared trip.')

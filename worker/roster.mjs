@@ -229,8 +229,12 @@ export default {
     const url = new URL(request.url)
     const [, version, collection, id, section, member, extra] = url.pathname.split('/')
     if (version === 'v1' && collection === 'health' && !id && request.method === 'GET') return send({ ready: true })
+    if (version === 'v1' && collection === 'rooms') {
+      return send({ error: 'TourWallet was reset. Reopen the app to start a new trip.' }, 410)
+    }
+    if (version === 'v2' && collection === 'health' && !id && request.method === 'GET') return send({ ready: true })
     const payment = section === 'payments' && identifier.test(member || '')
-    if (version !== 'v1' || collection !== 'rooms' || !roomPattern.test(id || '') || extra !== undefined ||
+    if (version !== 'v2' || collection !== 'rooms' || !roomPattern.test(id || '') || extra !== undefined ||
       (!payment && (member !== undefined || (section !== undefined && !['members', 'sync', 'events'].includes(section))))) return send({ error: 'Not found.' }, 404)
     try {
       const db = env.DB

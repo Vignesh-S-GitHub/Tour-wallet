@@ -5,13 +5,12 @@ import { ArrowDownLeft, ArrowLeft, ArrowRight, Banknote, BriefcaseBusiness, Cale
 import '@fontsource-variable/plus-jakarta-sans'
 import { registerSW } from 'virtual:pwa-register'
 import { asset, inr, person, type Activity, type Expense, type Payment } from './model'
-import { useStore, backup, commit, createTrip, deleteTrip, publishTrip, restore, setProfile, shareTrip, signOut, start, syncTripMembers } from './store'
+import { useStore, backup, commit, deleteTrip, publishTrip, restore, setProfile, shareTrip, signOut, start, syncTripMembers, welcomeKey } from './store'
 import { Avatar, Brand, Budget, Sheet, TripHero } from './ui'
 import { Balances, BudgetScreen, ExpenseScreen, Home, Members, Plan, SettingsView, Trips } from './screens'
 import { AccountForm, ActivityForm, AttachmentButton, ExpenseForm, LocalMemberForm, JoinForm, PaySheet, PaymentProfile, ShareTripSheet, SplitForm, TripForm, type Draft, type PaymentTarget } from './forms'
 import { csv, download, pdf } from './exports'
 import { openTripEvents } from './live-roster'
-import { exampleTrip } from './example'
 import { exchangeLink, invitationToken, liveInvitationLink, type Exchange } from './invitations'
 import './styles.css'
 
@@ -53,7 +52,6 @@ function App() {
   const [rosterUnavailable, setRosterUnavailable] = useState(false)
   const [liveConnected, setLiveConnected] = useState(false)
   const [confirming, setConfirming] = useState(false)
-  const [loadingExample, setLoadingExample] = useState(false)
   const [installPrompt, setInstallPrompt] = useState<InstallPrompt>()
   const [initError, setInitError] = useState('')
   const restoreInput = useRef<HTMLInputElement>(null)
@@ -155,11 +153,12 @@ function App() {
   const actorMember = trip?.members.find(item => item.id === actor)
   const organizer = actor === trip?.owner
   const displayName = actorMember?.name || profile.name
+  const profileAvatar = actorMember || (profile.name === 'Guest' ? undefined : { id: actor, name: profile.name })
   const liveStatus = trip?.liveRoster?.closed ? 'Shared trip closed' : rosterCode ?
     !online ? 'Offline · saved trip' : rosterUnavailable ? 'Connection unavailable · saved trip' :
     trip?.sharedSequence === undefined ? 'Waiting for organizer to enable sharing' :
     liveConnected ? 'Live trip sync' : 'Checking for updates' : undefined
-  const showWelcome = route === 'welcome' || (!hash && !trip && !account && !localStorage.getItem('tourwallet-welcomed'))
+  const showWelcome = route === 'welcome' || (!hash && !trip && !account && !localStorage.getItem(welcomeKey))
   const view = pageTitles[route] ? route : 'home'
   const title = view === 'create' && organizer && query.has('edit') ? 'Edit Trip' : view === 'expense' && editing ? 'Edit Expense' : pageTitles[view]
   const description = {
@@ -172,17 +171,6 @@ function App() {
     balances: trip?.name, members: trip?.name, plan: trip?.name, settings: 'Manage your profile, appearance and trip data.',
   }[view]
   const changeTrip = (id: string, next = 'overview') => void run(async () => { await setProfile({ active: id }); go(next) })
-  const explore = () => {
-    if (loadingExample) return
-    setLoadingExample(true)
-    void run(async () => {
-      const existing = trips.find(item => item.example)
-      const sample = existing || exampleTrip(actor)
-      if (existing) await setProfile({ active: existing.id })
-      else await createTrip(sample)
-      go('home')
-    }).finally(() => setLoadingExample(false))
-  }
   const openShare = (id: string) => void run(async () => {
     const data = await shareTrip(id)
     if (data.kind === 'reply') {
@@ -217,11 +205,12 @@ function App() {
   const back: Record<string, string> = { expense: 'expenses', expenses: 'overview', plan: 'overview', create: 'trips', join: 'trips', overview: 'trips', budget: 'overview', split: 'expense', balances: 'overview', members: 'overview', settings: 'home', account: query.has('return') ? 'join' + (joinToken ? '?share=' + encodeURIComponent(joinToken) : '') : 'settings' }
   const navActive = view === 'create' ? 'expense' : ['overview', 'budget', 'members', 'join'].includes(view) ? 'trips' : ['balances', 'expense', 'split'].includes(view) ? 'expenses' : view
   const navClick = (id: string) => id === 'expense' ? setModal({ type: 'quick' }) : go(id)
-  const enter = (target: string) => { localStorage.setItem('tourwallet-welcomed', '1'); go(target) }
+  const enter = (target: string) => { localStorage.setItem(welcomeKey, '1'); go(target) }
 
   if (showWelcome) return <div className="welcome-shell">
     <div className="welcome-visual" style={{ backgroundImage: 'linear-gradient(#e2f5efbb,#d9f6e756),url(' + asset('welcome-landscape') + ')' }}><Brand/></div>
     <main className="welcome-copy">
+      <div className="welcome-brand"><Brand/></div>
       <h1>Plan trips, share expenses, and travel together.</h1>
       <img className="welcome-art" src={asset('welcome-board')} alt=""/>
       <div className="welcome-perks"><div><span className="tile-icon mint"><Cloud size={21}/></span><span><b>Works offline</b><small>Track your trip anywhere</small></span></div><div><span className="tile-icon mint"><UserRound size={21}/></span><span><b>Guest access</b><small>Start without an account</small></span></div></div>
@@ -242,12 +231,12 @@ function App() {
       <button className={'side-link ' + (view === 'balances' ? 'active' : '')} onClick={() => go('balances')}><ArrowDownLeft size={19}/>Settlements</button>
       <button className={'side-link ' + (view === 'members' ? 'active' : '')} onClick={() => go('members')}><UsersRound size={19}/>Members</button></>}</div>
       <button className={'side-link sidebar-settings ' + (view === 'settings' ? 'active' : '')} onClick={() => go('settings')}><Settings size={19}/>Settings & backup</button>
-      <div className="sidebar-profile"><Avatar member={actorMember}/><span><b>{profile.name}</b><small>Your profile</small></span></div>
+      <div className="sidebar-profile"><Avatar member={profileAvatar}/><span><b>{profile.name}</b><small>Your profile</small></span></div>
     </aside>
     <div className="workspace">
       <header className="topbar"><div className="top-inner">
         {view === 'home' ? <div className="mobile-header mobile-greeting">
-          <img src={asset(trip?.image || 'ooty-banner')} alt=""/><div><h1>Hi, {displayName === 'Guest' ? 'traveler' : displayName} <span aria-hidden="true">👋</span></h1><p>Ready for your next adventure?</p></div>
+          <Avatar member={profileAvatar} size={48}/><div><h1>Hi, {displayName === 'Guest' ? 'traveler' : displayName} <span aria-hidden="true">👋</span></h1><p>Ready for your next adventure?</p></div>
         </div> : <div className="mobile-header mobile-title">
           {back[view] ? <button className="icon-button" onClick={() => go(back[view])} aria-label="Back"><ArrowLeft size={20}/></button> : <span/>}
           <h1>{title}</h1>
@@ -278,7 +267,6 @@ function App() {
               <button className="button primary" onClick={() => go('create')}><Plus size={18}/> Create a trip</button>
               <button className="button secondary" onClick={() => go('join')}><Link2 size={17}/> Join a trip</button>
             </div>
-            {view === 'home' && <button className="text-button example-button" onClick={explore} disabled={loadingExample}>Explore sample trip <ArrowRight size={16}/></button>}
           </div>
         </section>}
         {view === 'create' && <TripForm key={String(query.has('edit'))} trip={query.has('edit') && organizer ? trip : undefined} done={id => { changeTrip(id); notify('Trip saved.') }}/>}
@@ -321,7 +309,7 @@ function App() {
         {view === 'plan' && <Plan trip={trip} day={Math.min(day, Math.max(1, Math.ceil((Date.parse(trip.end) - Date.parse(trip.start)) / 86400000) + 1))} setDay={setDay} edit={openActivity}
           toggle={item => void run(() => commit(trip, { type: 'activity', value: { ...item, done: !item.done } }), item.done ? 'Activity reopened.' : 'Activity completed.')}/>}
         </>}
-        {view === 'settings' && <SettingsView theme={profile.theme} name={profile.name} setTheme={theme => void run(() => setProfile({ theme }))} open={() => go('welcome')}
+        {view === 'settings' && <SettingsView theme={profile.theme} name={profile.name} avatar={profileAvatar} setTheme={theme => void run(() => setProfile({ theme }))} open={() => go('welcome')}
           localBackup={() => void run(async () => download(new Blob([JSON.stringify(await backup(), null, 2)], { type: 'application/json' }), 'TourWallet-backup.json'))}
           upload={() => restoreInput.current?.click()} accountAction={() => {
             if (account) void run(async () => { await signOut(); go('home') }, 'Switched to guest.')

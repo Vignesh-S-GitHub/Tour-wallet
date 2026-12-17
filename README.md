@@ -14,8 +14,8 @@ TourWallet is a mobile-first PWA for trip budgeting, expense splitting, advances
 
 1. In an organizer’s trip, open **Members & Invitations → Share trip invitation** and send the short link or trip code privately to your travelers.
 2. Each traveler can join from a username account or guest workspace. A short invite connects the whole trip across devices. Members who open the trip online see the same trip details, names, shared expenses, splits, advances, payment status, and itinerary edits.
-3. For existing short-link trips, the organizer opens the trip once to activate full sync. Travelers with an offline invitation can open the short link to connect their local copy. Older device memberships without a write credential can read the live trip and can use a new workspace to join with editing access. If a traveler has earlier local entries that differ from the shared trip, TourWallet keeps a separate local copy in My Trips.
-4. Online changes are pushed to open devices. The app checks for missed changes after reconnecting or returning to the foreground. Existing shared trips can be read offline. Shared edits require a connection. Trips created for offline use remain editable on the device.
+3. Online changes are pushed to open devices. The app checks for missed changes after reconnecting or returning to the foreground. Shared trips can be read offline and edited when connected. Local trips remain editable offline.
+4. Invites and browser workspaces created before the December 2026 reset have been retired. Installing or opening the updated app starts a fresh workspace. Previously downloaded backups remain available for manual import.
 
 Cloudflare Workers and D1 store the encrypted baseline, roster, changes and shared payment profiles. A Durable Object signals open browsers when there is a change. Each group edit is saved in order and checked against its authenticated traveler. Passwords, personal expenses, receipts and expense notes stay on the device. Deleting the organizer’s trip online closes the invitation and clears the shared records and QR photos from the service. Travelers keep their saved copies.
 

@@ -275,7 +275,7 @@ export function PaymentProfile({ trip, member, close, done }: { trip: Trip; memb
       const name = formValue(data, 'name')
       if (!name) throw new Error('Enter your display name.')
       await commit(trip, { type: 'profile', value: { ...member, name, upi, qr } })
-      if (!trip.example) await setProfile({ name })
+      await setProfile({ name })
       done()
     }}>
       <label>Display name<input name="name" required defaultValue={member.name} maxLength={50}/></label>

@@ -1,6 +1,6 @@
 import { lazy, Suspense, useMemo, useState } from 'react'
 import { ArrowDownLeft, ArrowRight, ArrowUpRight, Banknote, CalendarDays, Check, ChevronRight, CircleCheck, Cloud, CloudOff, Copy, Crown, Download, ExternalLink, FileSpreadsheet, FileText, Link2, MapPin, Moon, Plus, QrCode, Search, Settings, Smartphone, Sun, Upload, UserRound, UsersRound, Wallet } from 'lucide-react'
-import { asset, categories, dateText, days, inr, person, status, tripDays, type Activity, type Expense, type Payment, type Trip } from './model'
+import { asset, categories, dateText, days, inr, person, status, tripDays, type Activity, type Expense, type Payment, type Person, type Trip } from './model'
 import { ledger, paymentLimit } from './finance'
 import { Avatar, Budget, Empty, ExpenseRows, Progress, SectionHead, StatStrip, TripHero, categoryIcons, colors } from './ui'
 import { useStore } from './store'
@@ -189,14 +189,19 @@ export function SettingRow({ icon, title, detail, onClick }: { icon: React.React
   const values = <><span className="tile-icon mint">{icon}</span><span className="row-title"><b>{title}</b>{detail && <small>{detail}</small>}</span>{onClick && <ChevronRight size={16}/>}</>
   return onClick ? <button className="setting-row" onClick={onClick}>{values}</button> : <div className="setting-row">{values}</div>
 }
-export function SettingsView({ theme, name, setTheme, open, localBackup, upload, accountAction, pdf, csv, install, installable }: {
-  theme: 'light' | 'dark'; name: string; setTheme: (theme: 'light' | 'dark') => void; open: () => void;
+export function SettingsView({ theme, name, avatar, setTheme, open, localBackup, upload, accountAction, pdf, csv, install, installable }: {
+  theme: 'light' | 'dark'; name: string; avatar?: Person; setTheme: (theme: 'light' | 'dark') => void; open: () => void;
   localBackup: () => void; upload: () => void; accountAction: () => void; pdf?: () => void; csv?: () => void; install: () => void; installable: boolean
 }) {
   const { account, online } = useStore()
   return <div className="dashboard-bottom settings-grid">
     <section><SectionHead title="Profile & appearance"/><div className="panel settings-card">
-      <div className="settings-profile" style={{ backgroundImage: 'linear-gradient(90deg,var(--mint) 32%,transparent),url(' + asset('trip-hills') + ')' }}><span className="tile-icon mint"><UserRound size={27}/></span><div><b>{name === 'Guest' ? 'Guest User' : name}</b><p>{account ? '@' + account.username : 'Using TourWallet as a guest'}</p></div></div>
+      <div className="settings-profile">
+        <img className="settings-profile-art" src={asset('trip-hills')} alt=""/>
+        <Avatar member={avatar} size={54}/>
+        <div className="settings-profile-copy"><b>{name === 'Guest' ? 'Guest User' : name}</b>
+          <p>{account ? '@' + account.username : 'Using TourWallet as a guest'}</p></div>
+      </div>
       <SettingRow icon={<UserRound size={19}/>} title={account ? 'Sign out to guest' : 'Sign in or create an account'} detail={account ? 'Switch to your guest workspace' : 'Use a username and password on this device'} onClick={accountAction}/>
     </div></section>
     <section className="settings-appearance"><div className="panel settings-card">

@@ -25,9 +25,10 @@ type Profile = { id: string; name: string; theme: 'light' | 'dark'; active: stri
 type Identity = Pick<Account, 'id' | 'username'>
 type StoredTrip = Trip & { workspace: string }
 type State = { ready: boolean; trips: Trip[]; profile: Profile; account?: Identity; online: boolean }
-const isLegacyDemo = (trip: Trip & { demo?: boolean }) => trip.demo === true
+const isLegacyDemo = (trip: Trip & { demo?: boolean; example?: boolean }) => trip.demo === true || trip.example === true
 const guestKey = 'profile'
-const sessionKey = 'tourwallet-account'
+const sessionKey = 'tourwallet-account-v2'
+export const welcomeKey = 'tourwallet-welcomed-v2'
 const accountKey = (id: string) => 'account:' + id
 const defaultProfile = (id: string, name = 'Guest'): Profile => ({ id, name, theme: 'light', active: '' })
 
@@ -36,17 +37,8 @@ class LocalDatabase extends Dexie {
   accounts!: Table<Account, string>
   settings!: Table<{ key: string; value: Profile }, string>
   constructor() {
-    super('tourwallet-v1')
-    this.version(1).stores({ trips: 'id', outbox: 'id,trip,order', settings: 'key' })
-    this.version(2).upgrade(transaction => transaction.table<Trip, string>('trips').filter(isLegacyDemo).delete())
-    this.version(3).stores({ workspaceTrips: '[workspace+id],workspace', accounts: 'id,&username' }).upgrade(async transaction => {
-      const settings = transaction.table<{ key: string; value: Profile }, string>('settings')
-      const guest = (await settings.get(guestKey))?.value || defaultProfile(uid())
-      await settings.put({ key: guestKey, value: guest })
-      const old = await transaction.table<Trip, string>('trips').toArray()
-      await transaction.table<StoredTrip>('workspaceTrips').bulkAdd(old.map(trip => ({ ...trip, workspace: guest.id })))
-    })
-    this.version(4).stores({ trips: null, outbox: null })
+    super('tourwallet-v2')
+    this.version(1).stores({ workspaceTrips: '[workspace+id],workspace', accounts: 'id,&username', settings: 'key' })
   }
 }
 const db = new LocalDatabase()
@@ -146,7 +138,20 @@ async function openWorkspace(account?: Identity) {
   await refresh(profile.id)
 }
 
+async function clearRetiredWorkspace() {
+  sessionStorage.removeItem('tourwallet-account')
+  localStorage.removeItem('tourwallet-welcomed')
+  await new Promise<void>((resolve, reject) => {
+    const removal = indexedDB.deleteDatabase('tourwallet-v1')
+    removal.onsuccess = () => resolve()
+    // An older tab can delay deletion. It never shares the new database.
+    removal.onblocked = () => resolve()
+    removal.onerror = () => reject(removal.error)
+  })
+}
+
 export async function start() {
+  await clearRetiredWorkspace()
   const session = sessionStorage.getItem(sessionKey)
   const account = session ? await db.accounts.get(session) : undefined
   await openWorkspace(account && { id: account.id, username: account.username })
