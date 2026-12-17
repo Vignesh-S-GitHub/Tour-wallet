@@ -25,12 +25,19 @@ function publicIdentity(row) {
   return { id: row.id, username: row.username, displayName: row.display_name, roomSeed: row.room_seed, hasRecovery: Boolean(row.recovery_hash) }
 }
 
+function sessionQuery(db, digest, columns) {
+  return db.prepare(`SELECT ${columns} FROM auth_sessions s
+    JOIN auth_accounts a ON a.id = s.account_id AND a.auth_version = s.auth_version
+    WHERE s.token_hash = ? AND s.expires_at > ?`).bind(digest, Date.now())
+}
+
+export function accountSessionQuery(db, digest) {
+  return sessionQuery(db, digest, 'a.id')
+}
+
 export async function cloudAccount(db, tokenHash, token) {
   const digest = await tokenHash(token)
-  if (!digest) return undefined
-  return db.prepare(`SELECT a.*, s.expires_at FROM auth_sessions s
-    JOIN auth_accounts a ON a.id = s.account_id AND a.auth_version = s.auth_version
-    WHERE s.token_hash = ? AND s.expires_at > ?`).bind(digest, Date.now()).first()
+  return digest ? sessionQuery(db, digest, 'a.*, s.expires_at').first() : undefined
 }
 
 async function startSession(db, row) {

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
-import worker from './roster.mjs'
+import worker, { TripEvents } from './roster.mjs'
 
 const origin = 'https://test.example'
 const route = '/v2/rooms/' + 'a'.repeat(43)
@@ -47,7 +47,7 @@ function fixture() {
       ...(accountToken ? { 'X-TourWallet-Account': accountToken } : {}) },
     body: body === undefined ? undefined : JSON.stringify(body),
   }), env, { waitUntil() {} })
-  return { send, broadcasts, sqlite }
+  return { send, broadcasts, sqlite, env }
 }
 
 test('a shared edit is authenticated, ordered, replayable, idempotent, and removed on close', async () => {
@@ -75,17 +75,17 @@ test('a shared edit is authenticated, ordered, replayable, idempotent, and remov
 
   const edit = { after: 0, operation: intent, body: 'encryptedEdit' }
   assert.equal((await send('POST', '/sync', edit)).status, 403)
-  assert.equal((await send('POST', '/sync', edit, member)).status, 200)
-  assert.equal((await send('POST', '/sync', edit, member)).status, 200)
+  assert.equal((await send('POST', '/sync', edit, undefined, route, account)).status, 200)
+  assert.equal((await send('POST', '/sync', edit, undefined, route, account)).status, 200)
   const another = { ...edit, operation: intent.replace(/b$/, 'c') }
   assert.equal((await send('POST', '/sync', another, owner)).status, 409)
   assert.equal((await send('POST', '/sync', { ...another, after: 1 }, owner)).status, 200)
   await send('PUT', '', { ...creation, snapshot: 'stale' }, owner)
-  const state = await (await send('GET', '/sync?bootstrap=1', undefined, member)).json()
+  const state = await (await send('GET', '/sync?bootstrap=1', undefined, undefined, route, account)).json()
   assert.equal(state.snapshot, 'current')
   assert.equal(state.members.length, 3)
   assert.deepEqual(state.edits.map(({ sequence, actor }) => [sequence, actor]), [[1, traveler], [2, 'organizer']])
-  assert.deepEqual((await (await send('GET', '/sync?after=1', undefined, member)).json()).edits.map(edit => edit.sequence), [2])
+  assert.deepEqual((await (await send('GET', '/sync?after=1', undefined, undefined, route, account)).json()).edits.map(edit => edit.sequence), [2])
   assert.ok(broadcasts.length >= 6)
   assert.equal((await send('DELETE', '', undefined, owner)).status, 200)
   assert.equal((await send('GET', '/sync')).status, 404)
@@ -128,7 +128,7 @@ test('online accounts sign in separately, open shared links, and revoke every se
   const results = await Promise.all([auth('reset', resetBody), auth('reset', resetBody)])
   assert.deepEqual(results.map(response => response.status).sort(), [200, 401])
   for (const session of [first, second]) assert.equal((await auth('session', undefined, session.token, 'GET')).status, 401)
-  assert.equal((await send('GET', '', undefined, undefined, route, second.token)).status, 403)
+  assert.equal((await send('GET', '', undefined, undefined, route, second.token)).status, 401)
   assert.equal((await auth('login', { username, proof })).status, 401)
   const next = await (await auth('login', { username, proof: resetBody.proof })).json()
   assert.equal(next.account.id, first.account.id)
@@ -149,4 +149,71 @@ test('only a verified legacy room credential preserves the prior membership ID',
   const response = await send('POST', '', body, undefined, '/v3/account/register')
   assert.equal(response.status, 201)
   assert.equal((await response.json()).account.id, legacyId)
+})
+
+
+test('shared-trip access requires a current account session and reset disconnects its old live feed', async () => {
+  const { send, sqlite, env } = fixture()
+  const auth = (action, body) => send('POST', '', body, undefined, '/v3/account/' + action)
+  const username = 'session_traveler'
+  const proof = 'b'.repeat(64)
+  const organizer = await (await auth('register', { username: 'session_organizer', proof, displayName: 'Organizer' })).json()
+  const traveler = await (await auth('register', { username, proof, displayName: 'Traveler' })).json()
+  const other = await (await auth('register', { username: 'session_other', proof, displayName: 'Other' })).json()
+  const roomData = { owner: organizer.account.id, snapshot: 'ciphertext', members: [{ id: organizer.account.id, body: 'name' }] }
+  const tokenDigest = async token => Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))).toString('hex')
+
+  assert.equal((await send('PUT', '', roomData, owner)).status, 403)
+  assert.equal((await send('PUT', '', roomData, undefined, route, organizer.token)).status, 200)
+  assert.equal((await send('PUT', '/sync', { snapshot: 'current' }, undefined, route, organizer.token)).status, 200)
+  assert.equal((await send('POST', '/members', { id: traveler.account.id, body: 'name' }, undefined, route, traveler.token)).status, 200)
+  assert.equal((await send('GET', '/sync', undefined, undefined, route, other.token)).status, 403)
+
+  // Represent an existing room from before account sessions governed room access.
+  const originalRoster = JSON.parse(sqlite.prepare('SELECT roster FROM rooms').get().roster)
+  originalRoster.find(entry => entry.id === traveler.account.id).credential_hash = await tokenDigest(member)
+  sqlite.prepare('UPDATE rooms SET owner_hash = ?, roster = ?').run(await tokenDigest(owner), JSON.stringify(originalRoster))
+  assert.equal((await send('GET', '/sync', undefined, owner)).status, 401)
+  assert.equal((await send('GET', '/sync', undefined, member)).status, 401)
+  assert.equal((await send('GET', '/sync', undefined, member, route, other.token)).status, 403)
+
+  const paymentPath = '/payments/' + traveler.account.id
+  const photo = { version: intent, previous: null, body: 'encryptedPhoto' }
+  const edit = { after: 0, operation: intent, body: 'encryptedEdit' }
+  assert.equal((await send('PUT', paymentPath, photo, undefined, route, traveler.token)).status, 200)
+  assert.equal((await send('GET', paymentPath, undefined, undefined, route, organizer.token)).status, 200)
+  assert.equal((await send('DELETE', '', undefined, undefined, route, traveler.token)).status, 403)
+
+  const feed = (actor, sessionHash) => ({
+    received: [], closed: false,
+    deserializeAttachment: () => ({ actor, sessionHash }),
+    send(value) { this.received.push(value) },
+    close() { this.closed = true },
+  })
+  const travelerFeed = feed(traveler.account.id, await tokenDigest(traveler.token))
+  const organizerFeed = feed(organizer.account.id, await tokenDigest(organizer.token))
+  const oldFeed = feed(traveler.account.id)
+  const legacyFeed = feed('guest-organizer')
+  const connections = [travelerFeed, organizerFeed, oldFeed, legacyFeed]
+  const events = new TripEvents({ getWebSockets: () => connections.filter(socket => !socket.closed) }, env)
+  const notify = () => events.fetch(new Request('https://trip-events.internal/', { method: 'POST' }))
+  await notify()
+  assert.deepEqual(travelerFeed.received, ['changed'])
+  assert.deepEqual(legacyFeed.received, ['changed'])
+  assert.equal(oldFeed.closed, true)
+
+  assert.equal((await auth('reset', { username, code: traveler.recoveryCode, proof: 'c'.repeat(64) })).status, 200)
+  assert.equal((await send('GET', '/sync', undefined, member, route, traveler.token)).status, 401)
+  assert.equal((await send('POST', '/sync', edit, member, route, traveler.token)).status, 401)
+  assert.equal((await send('GET', paymentPath, undefined, member, route, traveler.token)).status, 401)
+  assert.equal((await send('PUT', paymentPath, photo, member, route, traveler.token)).status, 401)
+  await notify()
+  assert.deepEqual(travelerFeed.received, ['changed'])
+  assert.equal(travelerFeed.closed, true)
+  assert.deepEqual(organizerFeed.received, ['changed', 'changed'])
+
+  const renewed = await (await auth('login', { username, proof: 'c'.repeat(64) })).json()
+  assert.equal((await send('GET', '/sync', undefined, undefined, route, renewed.token)).status, 200)
+  assert.equal((await send('POST', '/sync', edit, undefined, route, renewed.token)).status, 200)
+  assert.equal((await send('DELETE', '', undefined, undefined, route, organizer.token)).status, 200)
 })

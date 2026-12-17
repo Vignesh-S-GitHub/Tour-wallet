@@ -1,4 +1,4 @@
-import { cloudAccount, handleAccount } from './accounts.mjs'
+import { accountSessionQuery, handleAccount } from './accounts.mjs'
 
 const roomPattern = /^[A-Za-z0-9_-]{43}$/
 const identifier = /^[A-Za-z0-9_-]{1,64}$/
@@ -61,28 +61,47 @@ async function tokenHash(key) {
   return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('')
 }
 
-function credentialHash(request) {
-  return tokenHash(request.headers.get('Authorization')?.match(/^Bearer (.+)$/)?.[1])
+async function roomIdentity(db, accountToken, roomToken) {
+  if (accountToken !== null && accountToken !== undefined) {
+    const sessionHash = await tokenHash(accountToken)
+    const account = sessionHash && await accountSessionQuery(db, sessionHash).first()
+    if (!account) throw new ApiError(401, 'Sign in again to access the shared trip.')
+    return { accountId: account.id, sessionHash }
+  }
+  return { legacyHash: await tokenHash(roomToken) }
 }
 
-async function sharingAccount(db, request) {
-  const account = await cloudAccount(db, tokenHash, request.headers.get('X-TourWallet-Account'))
-  return account?.id
+function requestIdentity(db, request) {
+  return roomIdentity(db, request.headers.get('X-TourWallet-Account'), request.headers.get('Authorization')?.match(/^Bearer (.+)$/)?.[1])
 }
 
-function roomActor(room, hash) {
+function registeredAccount(db, id) {
+  return db.prepare('SELECT id FROM auth_accounts WHERE id = ?').bind(id)
+}
+
+async function authorizedActor(db, room, identity) {
+  if (identity.accountId) {
+    const id = identity.accountId
+    return room.owner_id === id || JSON.parse(room.roster).some(member => member.id === id) ? id : null
+  }
+  const hash = identity.legacyHash
   if (!hash) return null
-  return room.owner_hash === hash ? room.owner_id : JSON.parse(room.roster).find(member => member.credential_hash === hash)?.id || null
+  const id = room.owner_hash === hash ? room.owner_id : JSON.parse(room.roster).find(member => member.credential_hash === hash)?.id
+  if (id && await registeredAccount(db, id).first()) throw new ApiError(401, 'Sign in again to access the shared trip.')
+  return id || null
 }
 
-async function requireRoomAccess(db, id, hash) {
+async function requireRoomAccess(db, id, identity) {
   const room = await readRoom(db, id)
-  if (!roomActor(room, hash)) throw new ApiError(403, 'Join the trip with your account to see its updates.')
-  return room
+  const actor = await authorizedActor(db, room, identity)
+  if (!actor) throw new ApiError(403, 'Join the trip with your account to see its updates.')
+  return { room, actor }
 }
 
-function requireOwner(room, hash) {
-  if (room.owner_hash !== hash) throw new ApiError(403, 'Only the organizer can change the invitation.')
+async function requireOwner(db, room, identity) {
+  if (await authorizedActor(db, room, identity) !== room.owner_id) {
+    throw new ApiError(403, 'Only the organizer can change the invitation.')
+  }
 }
 
 async function readRoom(db, id) {
@@ -91,9 +110,7 @@ async function readRoom(db, id) {
   return room
 }
 
-async function publishRoom(db, id, request) {
-  const hash = await credentialHash(request)
-  if (!hash) throw new ApiError(403, 'Only the organizer can change the invitation.')
+async function publishRoom(db, id, request, identity) {
   const data = await jsonBody(request, maxRequest)
   if (!data || typeof data.snapshot !== 'string' || data.snapshot.length > maxSnapshot || !base64.test(data.snapshot) ||
     typeof data.owner !== 'string' || !identifier.test(data.owner) || !Array.isArray(data.members) || data.members.length > maxMembers) {
@@ -103,13 +120,16 @@ async function publishRoom(db, id, request) {
   if (!members.some(member => member.id === data.owner) || new Set(members.map(member => member.id)).size !== members.length) {
     throw new ApiError(400, 'Invalid trip membership.')
   }
+  if (identity.accountId ? identity.accountId !== data.owner : !identity.legacyHash || await registeredAccount(db, data.owner).first()) {
+    throw new ApiError(403, 'Only the organizer can change the invitation.')
+  }
   const roster = JSON.stringify(members)
   const created = await db.prepare('INSERT OR IGNORE INTO rooms (id, owner_id, owner_hash, snapshot, roster) VALUES (?, ?, ?, ?, ?)')
-    .bind(id, data.owner, hash, data.snapshot, roster).run()
+    .bind(id, data.owner, identity.accountId ? '' : identity.legacyHash, data.snapshot, roster).run()
   if (created.meta.changes) return members
   for (let attempt = 0; attempt < 5; attempt++) {
     const room = await readRoom(db, id)
-    requireOwner(room, hash)
+    await requireOwner(db, room, identity)
     if (room.owner_id !== data.owner) throw new ApiError(403, 'Only the organizer can change the invitation.')
     const existing = JSON.parse(room.roster)
     const combined = new Map(existing.map(member => [member.id, member]))
@@ -125,27 +145,22 @@ async function publishRoom(db, id, request) {
   throw new ApiError(409, 'The roster changed. Please try again.')
 }
 
-async function joinRoom(db, id, request) {
+async function joinRoom(db, id, request, identity) {
   const member = checkedMember(await jsonBody(request, 1_024))
-  const hash = await credentialHash(request)
-  const account = await sharingAccount(db, request)
   for (let attempt = 0; attempt < 5; attempt++) {
     const room = await readRoom(db, id)
-    const owner = Boolean(hash && room.owner_hash === hash)
-    if (!owner && (!hash || account !== member.id)) throw new ApiError(403, 'Sign in to join this invitation.')
+    const owner = await authorizedActor(db, room, identity) === room.owner_id
+    const joiningSelf = identity.accountId === member.id
+    if (!owner && !joiningSelf) throw new ApiError(403, 'Sign in to join this invitation.')
     const roster = JSON.parse(room.roster)
-    const existing = roster.find(item => item.id === member.id)
-    if (existing) {
-      if (!owner && (member.id === room.owner_id || existing.credential_hash !== hash)) {
-        throw new ApiError(403, 'Sign in with the account that originally joined this trip.')
-      }
-      return { members: publicRoster(roster), paymentAuthorized: !owner }
+    if (roster.some(item => item.id === member.id)) {
+      return { members: publicRoster(roster) }
     }
     if (roster.length >= maxMembers) throw new ApiError(409, 'This trip is full.')
-    roster.push({ ...member, credential_hash: owner ? null : hash })
+    roster.push(member)
     const updated = await db.prepare('UPDATE rooms SET roster = ?, revision = revision + 1 WHERE id = ? AND revision = ?')
       .bind(JSON.stringify(roster), id, room.revision).run()
-    if (updated.meta.changes) return { members: publicRoster(roster), paymentAuthorized: !owner }
+    if (updated.meta.changes) return { members: publicRoster(roster) }
   }
   throw new ApiError(409, 'The roster changed. Please try joining again.')
 }
@@ -155,19 +170,44 @@ function roomSocket(env, id) {
 }
 
 export class TripEvents {
-  constructor(state) {
+  constructor(state, env) {
     this.state = state
+    this.db = env.DB
   }
 
   async fetch(request) {
     if (request.method === 'POST') {
-      for (const socket of this.state.getWebSockets()) {
-        try { socket.send('changed') } catch { socket.close() }
+      const connections = this.state.getWebSockets()
+      for (let i = 0; i < connections.length; i += 50) {
+        const pending = []
+        for (const socket of connections.slice(i, i + 50)) {
+          const identity = socket.deserializeAttachment()
+          if (!identity?.actor) {
+            socket.close(1008, 'Reconnect with TourWallet.')
+            continue
+          }
+          const query = identity.sessionHash
+            ? accountSessionQuery(this.db, identity.sessionHash)
+            : registeredAccount(this.db, identity.actor)
+          pending.push({ socket, identity, query })
+        }
+        if (!pending.length) continue
+        const results = await this.db.batch(pending.map(entry => entry.query))
+        for (const [index, { socket, identity }] of pending.entries()) {
+          const account = results[index].results[0]
+          const allowed = identity.sessionHash ? account?.id === identity.actor : !account
+          if (!allowed) {
+            socket.close(1008, 'Sign in again to receive updates.')
+            continue
+          }
+          try { socket.send('changed') } catch { socket.close() }
+        }
       }
       return new Response(null, { status: 204 })
     }
     const [client, server] = Object.values(new WebSocketPair())
     this.state.acceptWebSocket(server)
+    server.serializeAttachment(JSON.parse(request.headers.get('X-TourWallet-Connection')))
     return new Response(null, { status: 101, headers: { 'Sec-WebSocket-Protocol': 'tourwallet' }, webSocket: client })
   }
 
@@ -175,9 +215,9 @@ export class TripEvents {
   webSocketClose(socket) { socket.close() }
 }
 
-async function publishBase(db, id, request) {
+async function publishBase(db, id, request, identity) {
   const room = await readRoom(db, id)
-  requireOwner(room, await credentialHash(request))
+  await requireOwner(db, room, identity)
   const { snapshot } = await jsonBody(request, maxRequest) || {}
   if (typeof snapshot !== 'string' || snapshot.length > maxSnapshot || !base64.test(snapshot)) {
     throw new ApiError(400, 'Invalid shared trip.')
@@ -206,11 +246,8 @@ async function throttle(env, key) {
   }
 }
 
-async function appendEdit(env, db, id, request) {
-  const hash = await credentialHash(request)
-  const room = await readRoom(db, id)
-  const actor = roomActor(room, hash)
-  if (!actor) throw new ApiError(403, 'Join on this device before editing the shared trip.')
+async function appendEdit(env, db, id, request, identity) {
+  const { actor } = await requireRoomAccess(db, id, identity)
   await throttle(env, 'edit:' + id + ':' + actor)
   const { after, operation, body } = await jsonBody(request, 16_384) || {}
   if (!Number.isSafeInteger(after) || after < 0 || typeof operation !== 'string' || !versionPattern.test(operation) ||
@@ -226,12 +263,9 @@ async function appendEdit(env, db, id, request) {
   if (previous?.actor !== actor) throw new ApiError(409, 'The shared trip changed. Your device will try again.')
 }
 
-async function savePayment(db, id, member, request) {
-  const hash = await credentialHash(request)
-  const room = await readRoom(db, id)
-  const authorized = member === room.owner_id ? room.owner_hash === hash
-    : JSON.parse(room.roster).some(entry => entry.id === member && entry.credential_hash === hash)
-  if (!hash || !authorized) throw new ApiError(403, 'This device cannot publish a payment photo for this traveler.')
+async function savePayment(db, id, member, request, identity) {
+  const { actor } = await requireRoomAccess(db, id, identity)
+  if (actor !== member) throw new ApiError(403, 'You can publish your own payment photo.')
   const data = await jsonBody(request, 1_450_000)
   if (!data || !versionPattern.test(data.version || '') || (data.previous !== null && !versionPattern.test(data.previous || '')) ||
       typeof data.body !== 'string' || data.body.length > 1_430_000 || !base64.test(data.body)) {
@@ -299,15 +333,18 @@ export default {
             throw new ApiError(403, 'A TourWallet connection is required.')
           }
           const protocols = request.headers.get('Sec-WebSocket-Protocol')?.split(',').map(value => value.trim()) || []
-          if (protocols.length !== 2 || protocols[0] !== 'tourwallet') throw new ApiError(403, 'A room credential is required.')
-          await requireRoomAccess(db, id, await tokenHash(protocols[1]))
+          if (protocols.length !== 2 || protocols[0] !== 'tourwallet') throw new ApiError(403, 'A TourWallet session or guest credential is required.')
+          const token = protocols[1]
+          const identity = token.startsWith('account.') ? await roomIdentity(db, token.slice(8)) : await roomIdentity(db, undefined, token)
+          const { actor } = await requireRoomAccess(db, id, identity)
           const socket = roomSocket(env, id)
           if (!socket) throw new ApiError(503, 'Live updates are temporarily unavailable.')
-          const handshake = new Headers(request.headers)
-          handshake.set('Sec-WebSocket-Protocol', 'tourwallet')
+          const handshake = new Headers({ Upgrade: 'websocket', 'Sec-WebSocket-Protocol': 'tourwallet',
+            'X-TourWallet-Connection': JSON.stringify({ actor, sessionHash: identity.sessionHash }) })
           return socket.fetch(new Request('https://trip-events.internal/', { headers: handshake }))
         }
-        if (section) await requireRoomAccess(db, id, await credentialHash(request))
+        const identity = await requestIdentity(db, request)
+        const access = section && await requireRoomAccess(db, id, identity)
         if (section === 'sync') return send(await readEdits(db, id, url))
         if (payment) {
           const entry = await db.prepare(`SELECT p.body, p.version FROM payment_profiles p
@@ -316,35 +353,35 @@ export default {
           return send(entry)
         }
         if (section === 'members') {
-          const room = await readRoom(db, id)
+          const { room } = access
           const payments = await db.prepare('SELECT member_id AS id, version FROM payment_profiles WHERE room_id = ?').bind(id).all()
           return send({ members: publicRoster(JSON.parse(room.roster)), payments: payments.results })
         }
-        if (!await sharingAccount(db, request)) throw new ApiError(403, 'Sign in to open this invitation.')
+        if (!identity.accountId) throw new ApiError(403, 'Sign in to open this invitation.')
         const row = await db.prepare('SELECT COALESCE(b.snapshot, r.snapshot) AS snapshot, r.roster FROM rooms r LEFT JOIN shared_trip_bases b ON b.room_id = r.id WHERE r.id = ?').bind(id).first()
         if (!row?.snapshot) throw new ApiError(404, 'This invitation has been closed or is unavailable.')
         return send({ snapshot: row.snapshot, members: publicRoster(JSON.parse(row.roster)) })
       }
-      if (request.method === 'PUT' && !section) return announce({ members: await publishRoom(db, id, request) })
-      if (request.method === 'POST' && section === 'members') return announce(await joinRoom(db, id, request))
-      if (request.method === 'PUT' && payment) return announce(await savePayment(db, id, member, request))
+      const identity = await requestIdentity(db, request)
+      if (request.method === 'PUT' && !section) return announce({ members: await publishRoom(db, id, request, identity) })
+      if (request.method === 'POST' && section === 'members') return announce(await joinRoom(db, id, request, identity))
+      if (request.method === 'PUT' && payment) return announce(await savePayment(db, id, member, request, identity))
       if (request.method === 'PUT' && section === 'sync') {
-        await publishBase(db, id, request)
+        await publishBase(db, id, request, identity)
         return announce({ saved: true })
       }
       if (request.method === 'POST' && section === 'sync') {
-        await appendEdit(env, db, id, request)
+        await appendEdit(env, db, id, request, identity)
         return announce({ saved: true })
       }
       if (request.method === 'DELETE' && !section) {
-        const hash = await credentialHash(request)
-        if (!hash) throw new ApiError(403, 'Only the organizer can change the invitation.')
-        const room = await db.prepare('SELECT owner_hash FROM rooms WHERE id = ?').bind(id).first()
+        if (!identity.accountId && !identity.legacyHash) throw new ApiError(403, 'Only the organizer can change the invitation.')
+        const room = await db.prepare('SELECT owner_id, owner_hash, roster FROM rooms WHERE id = ?').bind(id).first()
         if (room) {
-          requireOwner(room, hash)
+          await requireOwner(db, room, identity)
           await db.batch([
             db.prepare('UPDATE rooms SET snapshot = ?, roster = ?, revision = revision + 1 WHERE id = ? AND owner_hash = ?')
-              .bind('', '[]', id, hash),
+              .bind('', '[]', id, room.owner_hash),
             db.prepare('DELETE FROM shared_trip_edits WHERE room_id = ?').bind(id),
             db.prepare('DELETE FROM shared_trip_bases WHERE room_id = ?').bind(id),
             db.prepare('DELETE FROM payment_profiles WHERE room_id = ?').bind(id),

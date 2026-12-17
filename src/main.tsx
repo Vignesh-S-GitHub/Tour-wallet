@@ -10,7 +10,7 @@ import { Avatar, Brand, Budget, Sheet, TripHero } from './ui'
 import { Balances, BudgetScreen, ExpenseScreen, Home, Members, Plan, SettingsView, Trips } from './screens'
 import { AccountForm, ActivityForm, AttachmentButton, DisplayNameForm, ExpenseForm, LocalMemberForm, JoinForm, PaySheet, PaymentProfile, RecoveryCodeForm, ShareTripSheet, SplitForm, TripForm, type Draft, type PaymentTarget } from './forms'
 import { csv, download, pdf } from './exports'
-import { openTripEvents } from './live-roster'
+import { hasRoomAccess, openTripEvents } from './live-roster'
 import { exchangeLink, invitationToken, liveInvitationLink, type Exchange } from './invitations'
 import './styles.css'
 
@@ -62,7 +62,7 @@ function App() {
   const tripId = trip?.id
   const roster = trip?.liveRoster
   const rosterCode = roster?.published ? roster.code : ''
-  const rosterToken = roster?.ownerToken || roster?.memberToken
+  const roomAccess = hasRoomAccess(roster)
   const notify = (message: string) => {
     window.clearTimeout(flashTimer.current)
     setFlash(message)
@@ -112,16 +112,19 @@ function App() {
       lastRead = Date.now()
       void syncTripMembers(profile.id, tripId, rosterCode)
         .then(() => { if (active) setRosterUnavailable(false) })
-        .catch(() => { if (active) setRosterUnavailable(true) })
+        .catch((error: { status?: number }) => {
+          if (error?.status === 401) void validateAccountSession()
+          if (active) setRosterUnavailable(true)
+        })
         .finally(() => {
           pending = false
           if (needsUpdate) { needsUpdate = false; pull() }
         })
     }
     const connect = () => {
-      if (!active || document.hidden || connecting || socket || !rosterToken) return
+      if (!active || document.hidden || connecting || socket || !roster || !roomAccess) return
       connecting = true
-      void openTripEvents({ code: rosterCode, memberToken: rosterToken }).then(connection => {
+      void openTripEvents(roster).then(connection => {
         if (!active) { connection.close(); return }
         socket = connection
         const timeout = window.setTimeout(() => {
@@ -133,7 +136,8 @@ function App() {
           pull()
         }
         connection.onmessage = pull
-        connection.onclose = () => {
+        connection.onclose = event => {
+          if (event.code === 1008) void validateAccountSession()
           window.clearTimeout(timeout)
           if (socket === connection) socket = undefined
         }
@@ -156,7 +160,7 @@ function App() {
       document.removeEventListener('visibilitychange', resume)
       window.removeEventListener('focus', resume)
     }
-  }, [profile.id, tripId, rosterCode, rosterToken, online])
+  }, [profile.id, tripId, rosterCode, roster?.ownerToken, roster?.memberToken, roomAccess, online])
   useEffect(() => {
     if (!profile.id || !online) return
     let pending = false
@@ -196,7 +200,7 @@ function App() {
   const greeting = 'Hi, ' + (displayName || 'traveler')
   const tripNotice = trip?.liveRoster?.closed ? 'This shared trip has been closed.' : rosterCode ?
     !online ? 'Offline. Showing saved trip details.' :
-    !rosterToken ? 'Open the invitation again to connect this browser.' :
+    !roomAccess ? 'Open the invitation again to connect this browser.' :
     rosterUnavailable ? 'Connection unavailable. Showing saved trip details.' : undefined : undefined
   const showWelcome = route === 'welcome' || (!hash && !trip && !account && !localStorage.getItem(welcomeKey))
   const view = pageTitles[route] ? route : 'home'

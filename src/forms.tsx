@@ -8,7 +8,7 @@ import { ChoiceField, DateField, TimeField } from './fields'
 import { download } from './exports'
 import { qrDownloadName, qrPhotoUrl, readQrPhoto } from './qr-photo'
 import { exchangeFromFile, exchangeFromToken, tokenFromLink, type Exchange } from './invitations'
-import { isLiveCode } from './live-roster'
+import { hasRoomAccess, isLiveCode } from './live-roster'
 
 export const formValue = (data: FormData, key: string) => String(data.get(key) || '').trim()
 const moneyField = { type: 'number', min: 0, max: 999999999.99, step: '.01', inputMode: 'decimal' as const }
@@ -373,7 +373,7 @@ export function PaymentProfile({ trip, member, close, done }: { trip: Trip; memb
   const latestPhoto = useRef(0)
   const qr = selected || (removed ? undefined : member.qr)
   const room = trip.liveRoster
-  const canShare = room?.published && (room.ownerToken || room.memberToken)
+  const canShare = room?.published && hasRoomAccess(room)
   const selectPhoto = async (file?: File) => {
     if (!file) return
     const selection = ++latestPhoto.current

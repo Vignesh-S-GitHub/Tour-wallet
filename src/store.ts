@@ -4,7 +4,7 @@ import { accountSession, checkPassword, cloudDisplayName, cloudRecovery, cloudRe
   issueRecoveryCode, normalizeUsername, passwordCredentials, readCloudSession, recoveryDigest, saveCloudSession,
   type CloudIdentity, type CloudSession, type LegacyAccount, type MigrationProof } from './accounts'
 import { inviteFor, mergeRoster, parseExchange, replyFor, validatedTrip, type Exchange } from './invitations'
-import { closeLiveRoster, derivePaymentToken, fetchTripChanges, joinLiveRoster, newLiveRoster, newPaymentSeed, publishPayment, publishRoster, publishTripChange, readPayment, liveRoomId, startTripSync, type PaymentRef } from './live-roster'
+import { closeLiveRoster, fetchTripChanges, hasRoomAccess, hasRoomOwnerAccess, joinLiveRoster, newLiveRoster, setRoomSession, publishPayment, publishRoster, publishTripChange, readPayment, liveRoomId, startTripSync, type LiveRoster, type PaymentRef } from './live-roster'
 import { qrPhotoUrl } from './qr-photo'
 import { paymentLimit } from './finance'
 import { type Activity, type Attachment, type Expense, type Payment, type Person, type Trip, uid } from './model'
@@ -175,6 +175,7 @@ async function openCloudWorkspace(session: CloudSession) {
 function rememberSession(session?: CloudSession) {
   cloudSession = session
   saveCloudSession(session)
+  setRoomSession(session?.token)
 }
 
 export function validateAccountSession() {
@@ -377,7 +378,7 @@ function serializeTrip<T>(workspace: string, id: string, task: () => Promise<T>)
 
 async function commitShared(workspace: string, trip: Trip, action: Action) {
   const room = trip.liveRoster!
-  if (!room.ownerToken && !room.memberToken) throw new Error('This older membership can read updates. Use the organizer’s invite in a new workspace to edit.')
+  if (!hasRoomAccess(room)) throw new Error('This older membership can read updates. Use the organizer’s invite in a new workspace to edit.')
   if (!navigator.onLine) throw new Error('Go online to save changes to the shared trip.')
   const operation = uid()
   let change = action
@@ -411,8 +412,8 @@ async function saveAction(workspace: string, trip: Trip, action: Action) {
   if (current?.liveRoster?.published) {
     if (action.type === 'add_member') {
       validate(current, workspace, action)
-      if (!current.liveRoster.ownerToken) throw new Error('Only the organizer can add travelers.')
-      const { members } = await joinLiveRoster(current.liveRoster.code, action.value, current.liveRoster.ownerToken)
+      if (!hasRoomOwnerAccess(current.liveRoster)) throw new Error('Only the organizer can add travelers.')
+      const members = await joinLiveRoster(current.liveRoster.code, action.value, current.liveRoster.ownerToken)
       await saveRoster(workspace, trip.id, current.liveRoster.code, members)
       return
     }
@@ -435,7 +436,7 @@ async function saveAction(workspace: string, trip: Trip, action: Action) {
       sharedActions.has(action.type) && action.type !== 'expense') {
       await commitShared(workspace, current, action)
       return
-    } else if (action.type === 'profile' && (current.liveRoster.ownerToken || current.liveRoster.memberToken) &&
+    } else if (action.type === 'profile' && hasRoomAccess(current.liveRoster) &&
       current.members.find(member => member.id === workspace)?.name !== action.value.name) {
       await commitShared(workspace, current, { type: 'member_name', value: action.value.name })
     }
@@ -452,7 +453,7 @@ async function saveAction(workspace: string, trip: Trip, action: Action) {
   if (action.type === 'profile' && navigator.onLine) {
     const current = await db.workspaceTrips.get([workspace, trip.id])
     const room = current?.liveRoster
-    if (room?.published && (room.ownerToken || room.memberToken)) void syncTripMembers(workspace, trip.id, room.code).catch(() => {})
+    if (room?.published && hasRoomAccess(room)) void syncTripMembers(workspace, trip.id, room.code).catch(() => {})
   }
 }
 export async function createTrip(trip: Trip) {
@@ -464,7 +465,7 @@ export async function deleteTrip(id: string) {
   const { account, profile } = useStore.getState()
   const key = account ? accountKey(account.id) : guestKey
   const entry = await db.workspaceTrips.get([profile.id, id])
-  if (entry?.owner === profile.id && entry.liveRoster?.published && entry.liveRoster.ownerToken) {
+  if (entry?.owner === profile.id && entry.liveRoster?.published && hasRoomOwnerAccess(entry.liveRoster)) {
     await closeLiveRoster(entry.liveRoster)
   }
   const active = await db.transaction('rw', db.workspaceTrips, db.settings, async () => {
@@ -500,12 +501,12 @@ export async function shareTrip(id: string): Promise<Exchange> {
 }
 
 export async function publishTrip(id: string, data: Extract<Exchange, { kind: 'invite' }>) {
-  const workspace = useStore.getState().profile.id
+  const { profile: { id: workspace }, account } = useStore.getState()
   const room = await db.transaction('rw', db.workspaceTrips, async () => {
     const trip = await db.workspaceTrips.get([workspace, id])
     if (!trip || trip.owner !== workspace || trip.completed) throw new Error('Only the organizer of an open trip can share it.')
-    if (trip.liveRoster?.ownerToken) return trip.liveRoster
-    const liveRoster = newLiveRoster()
+    if (trip.liveRoster && hasRoomOwnerAccess(trip.liveRoster)) return trip.liveRoster
+    const liveRoster = newLiveRoster(Boolean(account?.cloud))
     await db.workspaceTrips.update([workspace, id], { liveRoster })
     return liveRoster
   })
@@ -538,7 +539,7 @@ async function syncPaymentProfiles(workspace: string, id: string, code: string, 
   const refs = new Map(payments.map(ref => [ref.id, ref.version]))
   const self = trip.members.find(member => member.id === workspace)
   const previous = refs.get(workspace)
-  if (self && (room.ownerToken || room.memberToken) &&
+  if (self && hasRoomAccess(room) &&
       (self.pendingPayment || (!self.paymentVersion && !previous && (self.upi || qrPhotoUrl(self.qr))))) {
     const version = self.pendingPayment || uid()
     await publishPayment(room, self, version, previous)
@@ -598,7 +599,7 @@ async function pullTrip(workspace: string, id: string, code: string): Promise<vo
   const room = saved?.liveRoster
   if (!saved || !room?.published || room.code !== code) return
   const changes = await fetchTripChanges(room, saved.sharedSequence)
-  if (!changes.active && room.ownerToken && saved.shareKey) {
+  if (!changes.active && hasRoomOwnerAccess(room) && saved.shareKey) {
     await startTripSync(room, JSON.stringify(inviteFor(saved, saved.shareKey)))
     return pullTrip(workspace, id, code)
   }
@@ -664,19 +665,6 @@ async function syncLiveTrip(workspace: string, id: string, code: string) {
   }
 }
 
-async function paymentToken(code: string) {
-  const { account, profile } = useStore.getState()
-  const key = account ? accountKey(account.id) : guestKey
-  const seed = await db.transaction('rw', db.settings, async () => {
-    const saved = await db.settings.get(key)
-    if (saved?.value.paymentSeed) return saved.value.paymentSeed
-    const paymentSeed = newPaymentSeed()
-    await db.settings.put({ key, value: { ...(saved?.value || profile), paymentSeed } })
-    return paymentSeed
-  })
-  return derivePaymentToken(seed, code)
-}
-
 function verifyInvitation(existing: Trip, invitation: Extract<Exchange, { kind: 'invite' }>, workspace: string) {
   if (existing.owner !== invitation.trip.owner || (existing.owner !== workspace && existing.shareKey !== invitation.key)) {
     throw new Error('This invitation does not match the trip on your device.')
@@ -702,16 +690,13 @@ export async function joinTrip(exchange: Extract<Exchange, { kind: 'invite' }>, 
   if (!known && source.members.length >= 100) throw new Error('This trip is full.')
   if (!known && source.members.some(item => item.name.toLowerCase() === name.toLowerCase())) throw new Error('Choose a name that is not already on this trip.')
   const code = exchange.liveCode
-  const token = code ? await paymentToken(code) : undefined
-  const joined = code && token ? await joinLiveRoster(code, member, token, await sharingCredential())
-    : { members: upsert(source.members, member), paymentAuthorized: false }
+  const joined = code ? await joinLiveRoster(code, member, undefined, await sharingCredential()) : upsert(source.members, member)
   await db.transaction('rw', db.workspaceTrips, async () => {
     const current = await db.workspaceTrips.get([workspace, source.id])
     if (current) verifyInvitation(current, exchange, workspace)
     if (current && !code) return
-    const liveRoster = code ? { code, published: true, ownerToken: current?.liveRoster?.ownerToken,
-      memberToken: joined.paymentAuthorized ? token : current?.liveRoster?.memberToken } : undefined
-    await db.workspaceTrips.put({ ...(current || source), members: mergeRoster(current?.members || source.members, joined.members),
+    const liveRoster: LiveRoster | undefined = code ? { code, published: true, accountAccess: source.owner === workspace ? 'owner' : 'member' } : undefined
+    await db.workspaceTrips.put({ ...(current || source), members: mergeRoster(current?.members || source.members, joined),
       workspace, shareKey: exchange.key, liveRoster })
   })
   await refresh(workspace)

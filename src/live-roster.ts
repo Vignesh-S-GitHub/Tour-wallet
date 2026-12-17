@@ -10,8 +10,13 @@ const maxSnapshotBytes = 4_000_000
 
 type EncryptedMember = { id: string; body: string }
 export type PaymentRef = { id: string; version: string }
-type Room = { snapshot: string; members: EncryptedMember[]; payments?: PaymentRef[]; paymentAuthorized?: boolean }
-export type LiveRoster = { code: string; ownerToken?: string; memberToken?: string; published?: boolean; closed?: boolean }
+type Room = { snapshot: string; members: EncryptedMember[]; payments?: PaymentRef[] }
+export type LiveRoster = { code: string; ownerToken?: string; memberToken?: string; accountAccess?: 'owner' | 'member'; published?: boolean; closed?: boolean }
+
+let roomSession: string | undefined
+export function setRoomSession(token?: string) { roomSession = token }
+export function hasRoomAccess(room?: LiveRoster) { return Boolean(room?.accountAccess || room?.ownerToken || room?.memberToken) }
+export function hasRoomOwnerAccess(room?: LiveRoster) { return room?.accountAccess === 'owner' || Boolean(room?.ownerToken) }
 
 function base64(bytes: Uint8Array) {
   let value = ''
@@ -24,8 +29,9 @@ function decodeBase64(value: string) {
   return Uint8Array.from(atob(value.replaceAll('-', '+').replaceAll('_', '/')), char => char.charCodeAt(0))
 }
 
-export function newLiveRoster(): LiveRoster {
-  return { code: base64(crypto.getRandomValues(new Uint8Array(16))), ownerToken: base64(crypto.getRandomValues(new Uint8Array(32))) }
+export function newLiveRoster(forAccount: boolean): LiveRoster {
+  const code = base64(crypto.getRandomValues(new Uint8Array(16)))
+  return forAccount ? { code, accountAccess: 'owner' } : { code, ownerToken: base64(crypto.getRandomValues(new Uint8Array(32))) }
 }
 export function isLiveCode(value: string) {
   return uuidCode.test(value) && base64(decodeBase64(value)) === value
@@ -54,8 +60,8 @@ async function requestJson<T>(url: string, method: string, body?: unknown, roomT
   return data as T
 }
 
-async function request<T>(code: string, path: string, method: string, body?: unknown, roomToken?: string, accountToken?: string) {
-  return requestJson<T>(await endpoint(code, path), method, body, roomToken, accountToken)
+async function request<T>(code: string, path: string, method: string, body?: unknown, roomToken?: string, accountToken = roomSession) {
+  return requestJson<T>(await endpoint(code, path), method, body, accountToken ? undefined : roomToken, accountToken)
 }
 
 export function accountRequest<T>(action: string, method: 'GET' | 'POST', body?: unknown, token?: string) {
@@ -161,22 +167,16 @@ export async function publishTripChange(room: LiveRoster, actor: string, operati
 }
 
 export async function openTripEvents(room: LiveRoster) {
-  const token = room.ownerToken || room.memberToken
+  const token = roomSession ? 'account.' + roomSession : room.ownerToken || room.memberToken
   if (!token) throw new Error('Reopen your invitation to connect this browser.')
   return new WebSocket((await endpoint(room.code, '/events')).replace(/^http/, 'ws'), ['tourwallet', token])
 }
-export async function joinLiveRoster(code: string, member: Person, roomToken: string, accountToken?: string) {
+export async function joinLiveRoster(code: string, member: Person, roomToken?: string, accountToken?: string) {
   const key = await keyFor(code)
   const roster = await request<Room>(code, '/members', 'POST', await encodeMember(key, member), roomToken, accountToken)
   const members = await decodeMembers(key, roster.members)
   if (!members.some(item => item.id === member.id)) throw new Error('Could not add you to the member list. Try the invitation again.')
-  return { members, paymentAuthorized: Boolean(roster.paymentAuthorized) }
-}
-export function newPaymentSeed() {
-  return base64(crypto.getRandomValues(new Uint8Array(32)))
-}
-export async function derivePaymentToken(seed: string, code: string) {
-  return base64(new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(seed + ':' + code))))
+  return members
 }
 
 export async function publishPayment(room: LiveRoster, member: Person, version: string, previous?: string) {

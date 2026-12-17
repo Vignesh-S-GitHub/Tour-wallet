@@ -190,7 +190,7 @@ export function Plan({ trip, day, setDay, edit, toggle }: { trip: Trip; day: num
         {Array.from({ length: tripLength }, (_, i) => i + 1).map(item => <button className={item === day ? 'selected' : ''} aria-pressed={item === day} key={item} onClick={() => setDay(item)}>Day {item}</button>)}
       </div> : <ChoiceField label="Itinerary day" compact value={String(day)} onValueChange={value => setDay(Number(value))}
         options={Array.from({ length: tripLength }, (_, i) => ({ value: String(i + 1), label: 'Day ' + (i + 1) }))}/>}
-      <button className="button secondary small" onClick={() => edit()} aria-label="Add itinerary item"><Plus size={17}/> Add item</button>
+      <button className="button secondary small" onClick={() => edit()}><Plus size={17}/> Add item</button>
     </div>
     {items.length ? <div className="timeline">{items.map(item => <article className="timeline-item panel" key={item.id}>
       <div className="timeline-main"><small><span className="timeline-dot"/>{timeText(item.time)}</small><h2><button onClick={() => edit(item)}>{item.title}</button></h2>{item.details && <p>{item.details}</p>}
