@@ -6,7 +6,7 @@ TourWallet is a mobile-first PWA for trip budgeting, expense splitting, advances
 
 ## Accounts and trip data
 
-- Create a username and password or continue as a guest. Each account and the guest workspace have their own trips and preferences in this browser. Use **Settings & Backup** to switch between them.
+- Create an account with a display name, username and password, or continue as a guest. Edit your display name in **Settings & Backup**. Each account and the guest workspace have their own trips and preferences in this browser. Use **Settings & Backup** to switch between them.
 - Password verification uses a salted PBKDF2 verifier on the device. Accounts and passwords do not travel across devices. Export a JSON backup to move trip records to another browser or account.
 - Open **Trip Overview → Delete trip** to remove a trip and its records from your workspace. Keep a separate backup if you need to restore it later.
 

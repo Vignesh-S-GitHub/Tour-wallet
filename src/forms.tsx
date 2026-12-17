@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import { ArrowRight, Banknote, Check, Clipboard, Download, ExternalLink, ImageUp, Link2, QrCode, Save, Trash2, UsersRound } from 'lucide-react'
 import { asset, categories, days, inr, person, today, toCents, uid, type Activity, type Attachment, type Expense, type Person, type Split, type Trip } from './model'
 import { ledger, paymentLimit, splitAmount } from './finance'
-import { acceptTraveler, attachmentUrl, commit, createTrip, joinTrip, latestInvitation, readAttachment, setProfile, useAccount, useStore } from './store'
+import { acceptTraveler, attachmentUrl, commit, createTrip, joinTrip, latestInvitation, profileName, readAttachment, setDisplayName, setProfile, useAccount, useStore } from './store'
 import { Avatar, Sheet } from './ui'
 import { download } from './exports'
 import { qrDownloadName, qrPhotoUrl, readQrPhoto } from './qr-photo'
@@ -26,8 +26,9 @@ export function Form({ children, submit, label, icon, disabled = false, classNam
   return <form className={'form ' + className} onSubmit={onSubmit}>{children}{error && <p role="alert" className="error">{error}</p>}<button className="button primary form-submit" disabled={busy || disabled}>{icon || <Check size={17}/>} {busy ? 'Saving…' : label}</button></form>
 }
 export function TripForm({ trip, done }: { trip?: Trip; done: (id: string) => void }) {
+  const name = useStore(state => profileName(state.profile, state.account))
   const profile = useStore(state => state.profile)
-  return <div className="form-panel panel"><div className="form-banner" style={{ backgroundImage: 'url(' + (trip && trip.image !== 'ooty-banner' ? asset(trip.image) : asset('trip-hills')) + ')' }}/>
+  return <div className="form-panel panel"><div className="form-banner" style={{ backgroundImage: 'url(' + asset(trip?.image || 'ooty-banner') + ')' }}/>
   <Form label={trip ? 'Save trip' : 'Create trip'} icon={<Save size={17}/>} submit={async data => {
     const size = Number(data.get('size'))
     const budget = toCents(data.get('budget'))
@@ -51,7 +52,7 @@ export function TripForm({ trip, done }: { trip?: Trip; done: (id: string) => vo
     await setProfile({ name: display })
     done(created.id)
   }}>
-    {!trip && <label>Your name<input name="display" required maxLength={50} defaultValue={profile.name === 'Guest' ? '' : profile.name} placeholder="Enter your name"/></label>}
+    {!trip && <label>Your name<input name="display" required maxLength={50} defaultValue={name} placeholder="Enter your name"/></label>}
     <label>Trip name<input name="name" required maxLength={64} defaultValue={trip?.name} placeholder="Name your trip"/></label>
     <label>Destination<input name="destination" required maxLength={80} defaultValue={trip?.destination} placeholder="City or region"/></label>
     <div className="form-grid"><label>Start date<input name="start" type="date" required defaultValue={trip?.start || today()}/></label><label>End date<input name="end" type="date" required defaultValue={trip?.end || today()}/></label></div>
@@ -73,9 +74,10 @@ export function AccountForm({ done, guest }: { done: () => void; guest: () => vo
     <Form key={mode} label={mode === 'login' ? 'Sign in' : 'Create account'} icon={<ArrowRight size={17}/>} submit={async data => {
       const password = String(data.get('password') || '')
       if (mode === 'register' && password !== data.get('confirmation')) throw new Error('Enter the same password in both fields.')
-      await useAccount(mode, formValue(data, 'username'), password)
+      await useAccount(mode, formValue(data, 'username'), password, formValue(data, 'displayName'))
       done()
     }}>
+      {mode === 'register' && <label>Name<input name="displayName" required maxLength={50} autoComplete="name" placeholder="Name shown in TourWallet"/></label>}
       <label>Username<input name="username" required maxLength={32} autoComplete="username" autoCapitalize="none" spellCheck={false}/></label>
       <label>Password<input name="password" type="password" required maxLength={128} minLength={mode === 'register' ? 10 : undefined} autoComplete={mode === 'register' ? 'new-password' : 'current-password'}/></label>
       {mode === 'register' && <label>Confirm password<input name="confirmation" type="password" required maxLength={128} autoComplete="new-password"/></label>}
@@ -85,8 +87,16 @@ export function AccountForm({ done, guest }: { done: () => void; guest: () => vo
   </div>
 }
 
+export function DisplayNameForm({ name, close, done }: { name: string; close: () => void; done: () => void }) {
+  return <Sheet title="Display name" description="This name appears in your greeting and profile." close={close}>
+    <Form label="Save name" submit={async data => { await setDisplayName(formValue(data, 'displayName')); done() }}>
+      <label>Name<input name="displayName" required maxLength={50} autoComplete="name" defaultValue={name}/></label>
+    </Form>
+  </Sheet>
+}
+
 export function JoinForm({ token, done, account }: { token: string; done: (id: string, message: string) => void; account: () => void }) {
-  const profile = useStore(state => state.profile)
+  const name = useStore(state => profileName(state.profile, state.account))
   const signedIn = useStore(state => Boolean(state.account))
   const [exchange, setExchange] = useState<Exchange>()
   const [loading, setLoading] = useState(Boolean(token))
@@ -134,7 +144,7 @@ export function JoinForm({ token, done, account }: { token: string; done: (id: s
     }}>
       {exchange.kind === 'invite' ? <>
         <div className="invite-preview notice"><Link2 size={20}/><div><b>{exchange.trip.name}</b><p>{exchange.trip.destination} · {person(exchange.trip, exchange.trip.owner)} invited you.</p></div></div>
-        <label>Your name<input name="name" required maxLength={50} defaultValue={profile.name === 'Guest' ? '' : profile.name} placeholder="Your name in the trip"/></label>
+        <label>Your name<input name="name" required maxLength={50} defaultValue={name} placeholder="Your name in the trip"/></label>
         <p className="hint">{exchange.liveCode ? 'Joining gives you access to the group’s shared trip.' :
           'This saves a trip copy in your ' + (signedIn ? 'account' : 'guest workspace') + '. Send your join reply to the organizer so they can add you to their copy.'}</p>
       </> : <p className="notice"><UsersRound size={20}/> Add {exchange.traveler.name} to this trip?</p>}
@@ -170,7 +180,7 @@ export function ExpenseForm({ trip, existing, initial, next, saved }: { trip: Tr
   const [payer, setPayer] = useState(initial?.expense.payer || existing?.payer || actor)
   const [receipt, setReceipt] = useState(initial?.expense.receipt || existing?.receipt)
   const editing = initial?.expense || existing
-  return <div className="form-panel panel"><div className="form-banner shorter" style={{ backgroundImage: 'url(' + asset('expense-hills') + ')' }}/>
+  return <div className="form-panel panel"><div className="form-banner shorter" style={{ backgroundImage: 'url(' + asset('expense-journal', 'webp') + ')' }}/>
   <Form label={kind === 'personal' ? 'Save expense' : 'Choose split'} icon={kind === 'personal' ? <Save size={17}/> : <ArrowRight size={17}/>} submit={async data => {
     const amount = toCents(data.get('amount'))
     const title = formValue(data, 'title')

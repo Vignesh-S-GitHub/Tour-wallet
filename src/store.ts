@@ -21,7 +21,7 @@ type Action =
   | { type: 'report'; value: Payment }
   | { type: 'confirm'; value: string }
   | { type: 'withdraw'; value: string }
-type Profile = { id: string; name: string; theme: 'light' | 'dark'; active: string; paymentSeed?: string }
+type Profile = { id: string; name: string; displayName?: string; theme: 'light' | 'dark'; active: string; paymentSeed?: string }
 type Identity = Pick<Account, 'id' | 'username'>
 type StoredTrip = Trip & { workspace: string }
 type State = { ready: boolean; trips: Trip[]; profile: Profile; account?: Identity; online: boolean }
@@ -113,6 +113,23 @@ async function refresh(workspace = useStore.getState().profile.id) {
   if (useStore.getState().profile.id === workspace) useStore.setState({ trips })
 }
 
+export function profileName(profile: Profile, account?: Identity) {
+  if (profile.displayName) return profile.displayName
+  if (profile.name === 'Guest' || profile.name === account?.username) return ''
+  return profile.name
+}
+
+function checkedDisplayName(value: string) {
+  const name = value.trim()
+  if (!name || name.length > 50) throw new Error('Enter a name of up to 50 characters.')
+  return name
+}
+
+export async function setDisplayName(value: string) {
+  const name = checkedDisplayName(value)
+  await setProfile({ displayName: name, name })
+}
+
 export async function setProfile(change: Partial<Omit<Profile, 'id'>>) {
   const { account, profile } = useStore.getState()
   const key = account ? accountKey(account.id) : guestKey
@@ -158,12 +175,18 @@ export async function start() {
   useStore.setState({ ready: true })
 }
 
-export async function useAccount(mode: 'register' | 'login', value: string, password: string) {
+export async function useAccount(mode: 'register' | 'login', value: string, password: string, name = '') {
   const username = normalizeUsername(value)
   let account: Account
   if (mode === 'register') {
+    const displayName = checkedDisplayName(name)
     account = await passwordAccount(username, password)
-    try { await db.accounts.add(account) }
+    try {
+      await db.transaction('rw', db.accounts, db.settings, async () => {
+        await db.accounts.add(account)
+        await db.settings.add({ key: accountKey(account.id), value: { ...defaultProfile(account.id, displayName), displayName } })
+      })
+    }
     catch (error) {
       if (error instanceof Error && error.name === 'ConstraintError') throw new Error('That username is already registered on this device.')
       throw error

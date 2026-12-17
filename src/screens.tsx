@@ -28,7 +28,7 @@ export function Home({ trip, actor, navigate, openExpense, openActivity, addExpe
         {latest.length ? <div className="panel"><ExpenseRows expenses={latest} trip={trip} onClick={openExpense}/></div> : <Empty title="No expenses yet" description="Record your first expense to start tracking the trip."><button className="button secondary small" onClick={() => navigate('expense')}>Add expense</button></Empty>}
       </section>
       <section><SectionHead title="Trip itinerary" action="View plan" onAction={() => navigate('plan')}/>
-        <div className="panel itinerary-preview"><div className="itinerary-banner" style={{ backgroundImage: 'linear-gradient(0deg,#102e2acc,transparent 90%),url(' + asset(upcoming[0]?.image || 'tea-garden') + ')' }}>
+        <div className="panel itinerary-preview"><div className="itinerary-banner" style={{ backgroundImage: 'linear-gradient(0deg,#102e2acc,transparent 90%),url(' + asset(upcoming[0]?.image || trip.image) + ')' }}>
           <div><CalendarDays size={16}/>{upcoming[0] ? 'Day ' + upcoming[0].day : tripDays(trip)}</div>
         </div>
         {upcoming.length ? upcoming.map(item => <button className="activity-preview" key={item.id} onClick={() => openActivity(item)}><span className="dot"/><span><b>{item.title}</b><small>{item.time} · {item.kind}</small></span><ChevronRight size={16}/></button>) :
@@ -121,7 +121,7 @@ export function Balances({ trip, actor, open, review }: { trip: Trip; actor: str
   const book = ledger(trip)
   const net = book.net[actor] || 0
   return <>
-    <div className="balance-banner" style={{ backgroundImage: 'url(' + asset('trip-hills') + ')' }}/>
+    <div className="balance-banner" style={{ backgroundImage: 'url(' + asset('ooty-banner') + ')' }}/>
     <div className="notice settlement-notice"><Banknote size={22}/><div><b>Settlement tracking</b><p>Track who owes whom. Payments happen in your UPI app or in cash.</p></div></div>
     <div className="balance-hero panel"><span className="tile-icon mint">{net < 0 ? <ArrowUpRight size={24}/> : <ArrowDownLeft size={24}/>}</span><div><span>{net < 0 ? 'You owe' : net > 0 ? 'You’ll receive' : 'Your balance'}</span><strong>{inr(Math.abs(net))}</strong></div><p>Only confirmed settlements change the balance.</p></div>
     <div className="dashboard-bottom">
@@ -140,7 +140,7 @@ export function Balances({ trip, actor, open, review }: { trip: Trip; actor: str
 export function Members({ trip, actor, profile, add, share, openReply, liveStatus }: { trip: Trip; actor: string; profile: () => void; add: () => void; share: () => void; openReply: () => void; liveStatus?: string }) {
   const organizer = trip.owner === actor
   return <>
-    <section className="members-banner" style={{ backgroundImage: 'linear-gradient(0deg,#093d29b0,#083b2926),url(' + asset('trip-hills') + ')' }}>
+    <section className="members-banner" style={{ backgroundImage: 'linear-gradient(0deg,#093d29b0,#083b2926),url(' + asset('ooty-banner') + ')' }}>
       <span className="tile-icon"><UsersRound size={23}/></span><div><h2>{trip.name}</h2><p>{trip.members.length} {trip.members.length === 1 ? 'member' : 'members'}</p></div>
     </section>
     <div className="dashboard-bottom">
@@ -189,19 +189,20 @@ export function SettingRow({ icon, title, detail, onClick }: { icon: React.React
   const values = <><span className="tile-icon mint">{icon}</span><span className="row-title"><b>{title}</b>{detail && <small>{detail}</small>}</span>{onClick && <ChevronRight size={16}/>}</>
   return onClick ? <button className="setting-row" onClick={onClick}>{values}</button> : <div className="setting-row">{values}</div>
 }
-export function SettingsView({ theme, name, avatar, setTheme, open, localBackup, upload, accountAction, pdf, csv, install, installable }: {
-  theme: 'light' | 'dark'; name: string; avatar?: Person; setTheme: (theme: 'light' | 'dark') => void; open: () => void;
+export function SettingsView({ theme, name, avatar, editName, setTheme, open, localBackup, upload, accountAction, pdf, csv, install, installable }: {
+  theme: 'light' | 'dark'; name: string; avatar?: Person; editName: () => void; setTheme: (theme: 'light' | 'dark') => void; open: () => void;
   localBackup: () => void; upload: () => void; accountAction: () => void; pdf?: () => void; csv?: () => void; install: () => void; installable: boolean
 }) {
   const { account, online } = useStore()
   return <div className="dashboard-bottom settings-grid">
     <section><SectionHead title="Profile & appearance"/><div className="panel settings-card">
       <div className="settings-profile">
-        <img className="settings-profile-art" src={asset('trip-hills')} alt=""/>
+        <img className="settings-profile-art" src={asset('ooty-banner')} alt=""/>
         <Avatar member={avatar} size={54}/>
-        <div className="settings-profile-copy"><b>{name === 'Guest' ? 'Guest User' : name}</b>
-          <p>{account ? '@' + account.username : 'Using TourWallet as a guest'}</p></div>
+        <div className="settings-profile-copy"><b>{name || (account ? 'Traveler' : 'Guest User')}</b>
+          <p>{account ? 'Signed in on this device' : 'Using TourWallet as a guest'}</p></div>
       </div>
+      <SettingRow icon={<UserRound size={19}/>} title={name ? 'Edit display name' : 'Add your name'} detail="The name shown in your greeting" onClick={editName}/>
       <SettingRow icon={<UserRound size={19}/>} title={account ? 'Sign out to guest' : 'Sign in or create an account'} detail={account ? 'Switch to your guest workspace' : 'Use a username and password on this device'} onClick={accountAction}/>
     </div></section>
     <section className="settings-appearance"><div className="panel settings-card">

@@ -21,7 +21,16 @@ export type Trip = {
   expenses: Expense[]; payments: Payment[]; plan: Activity[]
   shareKey?: string; liveRoster?: LiveRoster; sharedSequence?: number
 }
-export const asset = (name: string, format = 'png') => import.meta.env.BASE_URL + 'art/' + name + '.' + format
+const illustratedArt = new Set(['ooty-banner', 'goa', 'munnar', 'ooty-lake', 'welcome-board', 'join-board', 'split-travelers', 'western-ghats'])
+const itineraryArt: Readonly<Record<string, string | undefined>> = {
+  'tea-garden': 'ooty-banner',
+  'ooty-town': 'ooty-banner',
+  'road-trip': 'western-ghats',
+}
+export function asset(name: string, format?: string) {
+  const image = Object.hasOwn(itineraryArt, name) ? itineraryArt[name]! : name
+  return import.meta.env.BASE_URL + 'art/' + image + '.' + (format ?? (illustratedArt.has(image) ? 'webp' : 'png'))
+}
 export const uid = () => crypto.randomUUID()
 export const toCents = (value: FormDataEntryValue | string | number | null) => {
   const text = String(value ?? '').trim()

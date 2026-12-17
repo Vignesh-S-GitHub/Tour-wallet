@@ -5,10 +5,10 @@ import { ArrowDownLeft, ArrowLeft, ArrowRight, Banknote, BriefcaseBusiness, Cale
 import '@fontsource-variable/plus-jakarta-sans'
 import { registerSW } from 'virtual:pwa-register'
 import { asset, inr, person, type Activity, type Expense, type Payment } from './model'
-import { useStore, backup, commit, deleteTrip, publishTrip, restore, setProfile, shareTrip, signOut, start, syncTripMembers, welcomeKey } from './store'
+import { useStore, backup, commit, deleteTrip, profileName, publishTrip, restore, setProfile, shareTrip, signOut, start, syncTripMembers, welcomeKey } from './store'
 import { Avatar, Brand, Budget, Sheet, TripHero } from './ui'
 import { Balances, BudgetScreen, ExpenseScreen, Home, Members, Plan, SettingsView, Trips } from './screens'
-import { AccountForm, ActivityForm, AttachmentButton, ExpenseForm, LocalMemberForm, JoinForm, PaySheet, PaymentProfile, ShareTripSheet, SplitForm, TripForm, type Draft, type PaymentTarget } from './forms'
+import { AccountForm, ActivityForm, AttachmentButton, DisplayNameForm, ExpenseForm, LocalMemberForm, JoinForm, PaySheet, PaymentProfile, ShareTripSheet, SplitForm, TripForm, type Draft, type PaymentTarget } from './forms'
 import { csv, download, pdf } from './exports'
 import { openTripEvents } from './live-roster'
 import { exchangeLink, invitationToken, liveInvitationLink, type Exchange } from './invitations'
@@ -31,6 +31,7 @@ type Modal =
   | { type: 'pay'; target: PaymentTarget }
   | { type: 'activity'; item?: Activity }
   | { type: 'profile' }
+  | { type: 'display-name' }
   | { type: 'local-member' }
   | { type: 'quick' }
   | { type: 'share'; data: Exchange; link: string; code?: string }
@@ -77,7 +78,11 @@ function App() {
     void start().catch(error => setInitError(error.message || 'Local storage is unavailable.'))
     return () => { window.removeEventListener('hashchange', changed); window.removeEventListener('beforeinstallprompt', install) }
   }, [])
-  useEffect(() => { document.documentElement.dataset.theme = profile.theme }, [profile.theme])
+  useEffect(() => {
+    document.documentElement.dataset.theme = profile.theme
+    const background = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', background)
+  }, [profile.theme])
   useEffect(() => { setDay(1); setEditing(undefined); setDraft(undefined) }, [trip?.id])
   useEffect(() => {
     setRosterUnavailable(false)
@@ -146,14 +151,15 @@ function App() {
   useEffect(() => { document.title = route === 'home' ? 'TourWallet — Plan Together. Spend Smarter.' : (pageTitles[route] || 'Welcome') + ' · TourWallet' }, [route])
 
   if (!ready) return <div className="onboarding splash">
-    <div className="splash-brand"><Brand/></div><img className="splash-landscape" src={asset('welcome-landscape')} alt=""/>
+    <div className="splash-brand"><Brand/></div><img className="splash-landscape" src={asset('ooty-banner')} alt=""/>
     <div className="splash-status">{initError ? <p className="error">{initError}</p> : <div role="status"><div className="loader"/>Loading TourWallet…</div>}</div>
   </div>
   const actor = profile.id
   const actorMember = trip?.members.find(item => item.id === actor)
   const organizer = actor === trip?.owner
-  const displayName = actorMember?.name || profile.name
-  const profileAvatar = actorMember || (profile.name === 'Guest' ? undefined : { id: actor, name: profile.name })
+  const displayName = profileName(profile, account)
+  const profileAvatar = displayName ? { id: actor, name: displayName, avatar: actorMember?.avatar } : undefined
+  const greeting = 'Hi, ' + (displayName || 'traveler')
   const liveStatus = trip?.liveRoster?.closed ? 'Shared trip closed' : rosterCode ?
     !online ? 'Offline · saved trip' : rosterUnavailable ? 'Connection unavailable · saved trip' :
     trip?.sharedSequence === undefined ? 'Waiting for organizer to enable sharing' :
@@ -162,7 +168,7 @@ function App() {
   const view = pageTitles[route] ? route : 'home'
   const title = view === 'create' && organizer && query.has('edit') ? 'Edit Trip' : view === 'expense' && editing ? 'Edit Expense' : pageTitles[view]
   const description = {
-    home: trip ? 'Hi, ' + profile.name + '. Here’s what’s happening with your trip.' : undefined,
+    home: trip ? 'Here’s what’s happening with your trip.' : undefined,
     trips: 'Pick a trip, start a new one or join your group.',
     create: 'Set the dates, budget and planned contributions.',
     join: 'Use the invitation your organizer shared with you.',
@@ -208,7 +214,7 @@ function App() {
   const enter = (target: string) => { localStorage.setItem(welcomeKey, '1'); go(target) }
 
   if (showWelcome) return <div className="welcome-shell">
-    <div className="welcome-visual" style={{ backgroundImage: 'linear-gradient(#e2f5efbb,#d9f6e756),url(' + asset('welcome-landscape') + ')' }}><Brand/></div>
+    <div className="welcome-visual" style={{ backgroundImage: 'linear-gradient(#e2f5efbb,#d9f6e756),url(' + asset('ooty-banner') + ')' }}><Brand/></div>
     <main className="welcome-copy">
       <div className="welcome-brand"><Brand/></div>
       <h1>Plan trips, share expenses, and travel together.</h1>
@@ -231,12 +237,12 @@ function App() {
       <button className={'side-link ' + (view === 'balances' ? 'active' : '')} onClick={() => go('balances')}><ArrowDownLeft size={19}/>Settlements</button>
       <button className={'side-link ' + (view === 'members' ? 'active' : '')} onClick={() => go('members')}><UsersRound size={19}/>Members</button></>}</div>
       <button className={'side-link sidebar-settings ' + (view === 'settings' ? 'active' : '')} onClick={() => go('settings')}><Settings size={19}/>Settings & backup</button>
-      <div className="sidebar-profile"><Avatar member={profileAvatar}/><span><b>{profile.name}</b><small>Your profile</small></span></div>
+      <div className="sidebar-profile"><Avatar member={profileAvatar}/><span><b>{displayName || (account ? 'Traveler' : 'Guest User')}</b><small>Your profile</small></span></div>
     </aside>
     <div className="workspace">
       <header className="topbar"><div className="top-inner">
         {view === 'home' ? <div className="mobile-header mobile-greeting">
-          <Avatar member={profileAvatar} size={48}/><div><h1>Hi, {displayName === 'Guest' ? 'traveler' : displayName} <span aria-hidden="true">👋</span></h1><p>Ready for your next adventure?</p></div>
+          <Avatar member={profileAvatar} size={44}/><div><h1>{greeting}</h1></div>
         </div> : <div className="mobile-header mobile-title">
           {back[view] ? <button className="icon-button" onClick={() => go(back[view])} aria-label="Back"><ArrowLeft size={20}/></button> : <span/>}
           <h1>{title}</h1>
@@ -252,7 +258,7 @@ function App() {
       <main className="content" id="main">
         <MotionConfig reducedMotion="user"><motion.div key={view} className="page" initial={{ opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: .2 }}>
         <div className="page-head desktop-page-head">
-          <div>{back[view] && <button className="back-button" onClick={() => go(back[view])}><ArrowLeft size={16}/> Back</button>}<h1>{title}</h1>{description && <p>{description}</p>}</div>
+          <div>{back[view] && <button className="back-button" onClick={() => go(back[view])}><ArrowLeft size={16}/> Back</button>}<h1>{view === 'home' ? greeting : title}</h1>{description && <p>{description}</p>}</div>
           {trip && (view === 'home' || view === 'expenses') ? <button className="button primary page-action" onClick={addExpense}><Plus size={19}/><span>Add expense</span></button> : null}
           {trip && view === 'trips' && <button className="button primary page-action" onClick={() => go('create')}><Plus size={19}/> New trip</button>}
           {trip && view === 'plan' && <button className="button primary page-action" onClick={() => openActivity()}><Plus size={19}/> Add item</button>}
@@ -309,7 +315,7 @@ function App() {
         {view === 'plan' && <Plan trip={trip} day={Math.min(day, Math.max(1, Math.ceil((Date.parse(trip.end) - Date.parse(trip.start)) / 86400000) + 1))} setDay={setDay} edit={openActivity}
           toggle={item => void run(() => commit(trip, { type: 'activity', value: { ...item, done: !item.done } }), item.done ? 'Activity reopened.' : 'Activity completed.')}/>}
         </>}
-        {view === 'settings' && <SettingsView theme={profile.theme} name={profile.name} avatar={profileAvatar} setTheme={theme => void run(() => setProfile({ theme }))} open={() => go('welcome')}
+        {view === 'settings' && <SettingsView theme={profile.theme} name={displayName} avatar={profileAvatar} editName={() => setModal({ type: 'display-name' })} setTheme={theme => void run(() => setProfile({ theme }))} open={() => go('welcome')}
           localBackup={() => void run(async () => download(new Blob([JSON.stringify(await backup(), null, 2)], { type: 'application/json' }), 'TourWallet-backup.json'))}
           upload={() => restoreInput.current?.click()} accountAction={() => {
             if (account) void run(async () => { await signOut(); go('home') }, 'Switched to guest.')
@@ -326,6 +332,7 @@ function App() {
       const file = event.target.files?.[0]; event.target.value = ''
       if (file) void run(async () => { const count = await restore(file); notify(count ? 'Backup imported. Trips already on this device were kept.' : 'This backup has no new trips.') })
     }}/>
+    {modal?.type === 'display-name' && <DisplayNameForm name={displayName} close={close} done={() => { close(); notify('Name saved.') }}/>}
     {modal?.type === 'share' && <ShareTripSheet data={modal.data} link={modal.link} code={modal.code} close={close} copy={copy}/>}
     {modal?.type === 'quick' && <Sheet title="Add to TourWallet" close={close}><div className="quick-actions">
       {[
