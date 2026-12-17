@@ -1,6 +1,6 @@
-import Dexie, { type Table } from 'dexie'
+import Dexie, { liveQuery, type Subscription, type Table } from 'dexie'
 import { create } from 'zustand'
-import { checkPassword, normalizeUsername, passwordAccount, type Account } from './accounts'
+import { accountSession, checkPassword, issueRecoveryCode, normalizeUsername, passwordAccount, passwordCredentials, recoveryDigest, type Account } from './accounts'
 import { inviteFor, mergeRoster, parseExchange, replyFor, validatedTrip, type Exchange } from './invitations'
 import { closeLiveRoster, derivePaymentToken, fetchTripChanges, joinLiveRoster, newLiveRoster, newPaymentSeed, publishPayment, publishRoster, publishTripChange, readPayment, registerSharingAccount, startTripSync, type PaymentRef } from './live-roster'
 import { qrPhotoUrl } from './qr-photo'
@@ -42,6 +42,7 @@ class LocalDatabase extends Dexie {
   }
 }
 const db = new LocalDatabase()
+let sessionObserver: Subscription | undefined
 export const useStore = create<State>(() => ({
   ready: false, trips: [], profile: defaultProfile(''), online: navigator.onLine,
 }))
@@ -142,7 +143,9 @@ export async function setProfile(change: Partial<Omit<Profile, 'id'>>) {
   if (useStore.getState().profile.id === profile.id) useStore.setState({ profile: next })
 }
 
-async function openWorkspace(account?: Identity) {
+async function openWorkspace(account?: Account) {
+  sessionObserver?.unsubscribe()
+  sessionObserver = undefined
   const key = account ? accountKey(account.id) : guestKey
   const profile = await db.transaction('rw', db.settings, async () => {
     const saved = await db.settings.get(key)
@@ -151,8 +154,18 @@ async function openWorkspace(account?: Identity) {
     await db.settings.add({ key, value })
     return value
   })
-  useStore.setState({ account, profile, trips: [] })
+  useStore.setState({ account: account && { id: account.id, username: account.username }, profile, trips: [] })
   await refresh(profile.id)
+  if (account && useStore.getState().account?.id === account.id) {
+    const session = accountSession(account)
+    sessionObserver = liveQuery(() => db.accounts.get(account.id)).subscribe({
+      next: current => {
+        if (sessionStorage.getItem(sessionKey) === session && (!current || accountSession(current) !== session)) {
+          void signOut().catch(() => {})
+        }
+      },
+    })
+  }
 }
 
 async function clearRetiredWorkspace() {
@@ -170,8 +183,10 @@ async function clearRetiredWorkspace() {
 export async function start() {
   await clearRetiredWorkspace()
   const session = sessionStorage.getItem(sessionKey)
-  const account = session ? await db.accounts.get(session) : undefined
-  await openWorkspace(account && { id: account.id, username: account.username })
+  const account = session ? await db.accounts.get(session.split(':', 1)[0]) : undefined
+  const current = account && accountSession(account) === session ? account : undefined
+  if (!current) sessionStorage.removeItem(sessionKey)
+  await openWorkspace(current)
   useStore.setState({ ready: true })
 }
 
@@ -196,8 +211,40 @@ export async function useAccount(mode: 'register' | 'login', value: string, pass
     if (!found || !await checkPassword(found, password)) throw new Error('Check your username and password. Accounts are created on this device.')
     account = found
   }
-  sessionStorage.setItem(sessionKey, account.id)
-  await openWorkspace({ id: account.id, username: account.username })
+  sessionStorage.setItem(sessionKey, accountSession(account))
+  await openWorkspace(account)
+}
+
+export async function setRecoveryCode(password: string) {
+  const identity = useStore.getState().account
+  const account = identity && await db.accounts.get(identity.id)
+  if (!account || !await checkPassword(account, password)) {
+    throw new Error('Enter the current password for this account.')
+  }
+  const recovery = await issueRecoveryCode(account.id)
+  await db.transaction('rw', db.accounts, async () => {
+    const saved = await db.accounts.get(account.id)
+    if (!saved || useStore.getState().account?.id !== account.id ||
+        accountSession(saved) !== accountSession(account) || saved.recoveryHash !== account.recoveryHash) {
+      throw new Error('Account settings changed. Sign in and try again.')
+    }
+    await db.accounts.update(account.id, { recoveryHash: recovery.recoveryHash })
+  })
+  return recovery.code
+}
+
+export async function resetAccountPassword(value: string, code: string, password: string) {
+  const account = await db.accounts.where('username').equals(normalizeUsername(value)).first()
+  const invalidCode = () => new Error('That username and recovery code don’t match on this browser.')
+  if (!account?.recoveryHash || await recoveryDigest(account.id, code) !== account.recoveryHash) throw invalidCode()
+  const [credentials, recovery] = await Promise.all([passwordCredentials(password), issueRecoveryCode(account.id)])
+  await db.transaction('rw', db.accounts, async () => {
+    const saved = await db.accounts.get(account.id)
+    if (!saved || saved.recoveryHash !== account.recoveryHash) throw invalidCode()
+    await db.accounts.update(account.id, { ...credentials, recoveryHash: recovery.recoveryHash, sessionVersion: uid() })
+  })
+  if (useStore.getState().account?.id === account.id) await signOut()
+  return recovery.code
 }
 
 export async function sharingCredential() {

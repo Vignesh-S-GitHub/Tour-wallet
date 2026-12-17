@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import { ArrowRight, Banknote, Check, Clipboard, Download, ExternalLink, ImageUp, Link2, QrCode, Save, Trash2, UsersRound } from 'lucide-react'
 import { asset, categories, days, inr, person, today, toCents, uid, type Activity, type Attachment, type Expense, type Person, type Split, type Trip } from './model'
 import { ledger, paymentLimit, splitAmount } from './finance'
-import { acceptTraveler, attachmentUrl, commit, createTrip, joinTrip, profileName, readAttachment, setDisplayName, setProfile, sharingCredential, useAccount, useStore } from './store'
+import { acceptTraveler, attachmentUrl, commit, createTrip, joinTrip, profileName, readAttachment, resetAccountPassword, setDisplayName, setProfile, setRecoveryCode, sharingCredential, useAccount, useStore } from './store'
 import { Avatar, Sheet } from './ui'
 import { download } from './exports'
 import { qrDownloadName, qrPhotoUrl, readQrPhoto } from './qr-photo'
@@ -57,17 +57,68 @@ export function TripForm({ trip, done }: { trip?: Trip; done: (id: string) => vo
     <label>Trip name<input name="name" required maxLength={64} defaultValue={trip?.name} placeholder="Name your trip"/></label>
     <label>Destination<input name="destination" required maxLength={80} defaultValue={trip?.destination} placeholder="City or region"/></label>
     <div className="form-grid"><label>Start date<input name="start" type="date" required defaultValue={trip?.start || today()}/></label><label>End date<input name="end" type="date" required defaultValue={trip?.end || today()}/></label></div>
-    <div className="form-grid"><label>Total budget (₹)<input {...moneyField} name="budget" required min=".01" defaultValue={trip ? trip.budget / 100 : undefined} placeholder="Enter an amount"/></label><label>Emergency reserve (₹)<input {...moneyField} name="emergency" defaultValue={trip ? trip.emergency / 100 : 0}/></label></div>
-    <div className="form-grid"><label>Contribution per member (₹)<input {...moneyField} name="contribution" defaultValue={trip ? trip.contribution / 100 : undefined} placeholder={trip ? undefined : 'Auto from budget'}/></label>
-    {trip ? <label>Trip cover<select name="image" defaultValue={trip.image}><option value="ooty-banner">Ooty hills</option><option value="goa">Goa coast</option><option value="munnar">Munnar mountains</option></select></label> : <label>Expected travelers<input type="number" name="size" defaultValue="4" min="1" max="100" required/></label>}</div>
+    <div className="form-grid"><label>Total budget (₹)<input {...moneyField} name="budget" required min=".01" defaultValue={trip ? trip.budget / 100 : undefined} placeholder="Enter an amount"/></label><label>Reserve (₹)<input {...moneyField} name="emergency" defaultValue={trip ? trip.emergency / 100 : 0}/></label></div>
+    <div className="form-grid"><label>Per person (₹)<input {...moneyField} name="contribution" aria-describedby="advance-hint" defaultValue={trip ? trip.contribution / 100 : undefined} placeholder={trip ? undefined : 'Auto from budget'}/></label>
+    {trip ? <label>Trip cover<select name="image" defaultValue={trip.image}><option value="ooty-banner">Ooty hills</option><option value="goa">Goa coast</option><option value="munnar">Munnar mountains</option></select></label> : <label>Travelers<input type="number" name="size" defaultValue="4" min="1" max="100" required/></label>}</div>
+    <p className="hint" id="advance-hint">Planned advance for each traveler.</p>
     {!trip && <label>Other travelers <span className="muted">(optional)</span><textarea name="travelers" maxLength={500} rows={2} placeholder="Enter names separated by commas"/></label>}
     {!trip && <label>Trip cover<select name="image"><option value="ooty-banner">Ooty hills</option><option value="goa">Goa coast</option><option value="munnar">Munnar mountains</option></select></label>}
   </Form></div>
 }
 
-export function AccountForm({ done, guest }: { done: () => void; guest?: () => void }) {
-  const [mode, setMode] = useState<'login' | 'register'>('login')
-  return <div className="form-panel panel">
+function RecoveryCodeCard({ code, done, buttonText }: { code: string; done: () => void; buttonText: string }) {
+  const [copyStatus, setCopyStatus] = useState('')
+  return <div className="form recovery-card">
+    <h2>Save your recovery code</h2>
+    <p className="hint">Save it somewhere private. It can reset your password once in this browser.</p>
+    <code className="recovery-code" data-testid="recovery-code">{code}</code>
+    <div className="form-actions recovery-actions">
+      <button type="button" className="button secondary" onClick={async () => {
+        try { await navigator.clipboard.writeText(code); setCopyStatus('Recovery code copied.') }
+        catch { setCopyStatus('Select the code to copy it.') }
+      }}><Clipboard size={16}/> Copy code</button>
+      <button type="button" className="button primary" onClick={done}>{buttonText}</button>
+    </div>
+    {copyStatus && <p className="hint" role="status">{copyStatus}</p>}
+  </div>
+}
+
+export function RecoveryCodeForm({ close }: { close: () => void }) {
+  const [code, setCode] = useState('')
+  return <Sheet title="Password recovery" description="Confirm your password to create a recovery code for this browser." close={close}>
+    {code ? <RecoveryCodeCard code={code} done={close} buttonText="Done"/> :
+      <Form label="Generate recovery code" submit={async values => setCode(await setRecoveryCode(String(values.get('currentPassword') || '')))}>
+        <label>Current password<input name="currentPassword" type="password" required maxLength={128} autoComplete="current-password"/></label>
+        <p className="hint">Generating a new code replaces the previous one.</p>
+      </Form>}
+  </Sheet>
+}
+
+export function AccountForm({ done, guest, startRecovery = false }: { done: () => void; guest?: () => void; startRecovery?: boolean }) {
+  const [mode, setMode] = useState<'login' | 'register' | 'recover'>(startRecovery ? 'recover' : 'login')
+  const [recovery, setRecovery] = useState('')
+  const [username, setUsername] = useState('')
+  if (mode === 'recover') return <div className="form-panel panel account-panel">
+    {recovery ? <RecoveryCodeCard code={recovery} buttonText="Go to sign in" done={() => { setRecovery(''); setMode('login') }}/> : <>
+      <Form label="Reset password" submit={async values => {
+        const password = String(values.get('password') || '')
+        if (password !== values.get('confirmation')) throw new Error('Enter the same password in both fields.')
+        const name = formValue(values, 'username')
+        setRecovery(await resetAccountPassword(name, formValue(values, 'recoveryCode'), password))
+        setUsername(name)
+      }}>
+        <h2>Forgot password?</h2>
+        <p className="hint">Use the recovery code you saved in Settings on this browser.</p>
+        <label>Username<input name="username" required maxLength={32} autoComplete="username" autoCapitalize="none" spellCheck={false} defaultValue={username}/></label>
+        <label>Recovery code<input name="recoveryCode" required maxLength={64} autoComplete="off" autoCapitalize="characters" spellCheck={false}/></label>
+        <label>New password<input name="password" type="password" required minLength={10} maxLength={128} autoComplete="new-password"/></label>
+        <label>Confirm password<input name="confirmation" type="password" required maxLength={128} autoComplete="new-password"/></label>
+      </Form>
+      <div className="account-footer"><button type="button" className="text-button" onClick={() => setMode('login')}>Back to sign in</button></div>
+    </>}
+  </div>
+
+  return <div className="form-panel panel account-panel">
     <div className="segments join-tabs" role="group" aria-label="Account action">
       <button className={mode === 'login' ? 'selected' : ''} aria-pressed={mode === 'login'} onClick={() => setMode('login')}>Sign in</button>
       <button className={mode === 'register' ? 'selected' : ''} aria-pressed={mode === 'register'} onClick={() => setMode('register')}>Create account</button>
@@ -79,12 +130,15 @@ export function AccountForm({ done, guest }: { done: () => void; guest?: () => v
       done()
     }}>
       {mode === 'register' && <label>Name<input name="displayName" required maxLength={50} autoComplete="name" placeholder="Name shown in TourWallet"/></label>}
-      <label>Username<input name="username" required maxLength={32} autoComplete="username" autoCapitalize="none" spellCheck={false}/></label>
+      <label>Username<input name="username" required maxLength={32} autoComplete="username" autoCapitalize="none" spellCheck={false} value={username} onChange={event => setUsername(event.target.value)}/></label>
       <label>Password<input name="password" type="password" required maxLength={128} minLength={mode === 'register' ? 10 : undefined} autoComplete={mode === 'register' ? 'new-password' : 'current-password'}/></label>
       {mode === 'register' && <label>Confirm password<input name="confirmation" type="password" required maxLength={128} autoComplete="new-password"/></label>}
       <p className="hint">{guest ? 'Accounts and guest trips are stored separately in this browser.' : 'Use this same account in this browser to return to the shared trip.'}</p>
     </Form>
-    {guest && <button className="button secondary account-guest" onClick={guest}>Continue as guest</button>}
+    {(mode === 'login' || guest) && <div className="account-footer">
+      {mode === 'login' && <button type="button" className="text-button" onClick={() => setMode('recover')}>Forgot password?</button>}
+      {guest && <button type="button" className="button secondary" onClick={guest}>Continue as guest</button>}
+    </div>}
   </div>
 }
 
