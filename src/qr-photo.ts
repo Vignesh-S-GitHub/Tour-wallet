@@ -5,7 +5,8 @@ const formats = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' 
 export function qrPhotoUrl(attachment?: Attachment) {
   if (!attachment || !Object.hasOwn(formats, attachment.type)) return undefined
   const prefix = 'data:' + attachment.type + ';base64,'
-  return attachment.data?.startsWith(prefix) ? attachment.data : undefined
+  return typeof attachment.data === 'string' && attachment.data.length <= 2_100_000 && attachment.data.startsWith(prefix)
+    ? attachment.data : undefined
 }
 
 export function qrDownloadName(attachment: Attachment) {
@@ -24,12 +25,16 @@ function asAttachment(photo: Blob, name: string): Promise<Attachment> {
 
 export async function readQrPhoto(file: File) {
   if (file.size > 20_000_000) throw new Error('Choose a QR image under 20 MB.')
+  if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/avif', 'image/bmp'].includes(file.type)) {
+    throw new Error('Choose a PNG, JPEG, WebP, GIF, AVIF or BMP QR image.')
+  }
   const url = URL.createObjectURL(file)
   const image = new Image()
   try {
     image.src = url
     try { await image.decode() }
     catch { throw new Error('This image could not be opened. Try a PNG or JPEG screenshot of your UPI QR.') }
+    if (image.naturalWidth * image.naturalHeight > 60_000_000) throw new Error('Choose a smaller screenshot of your UPI QR.')
     if (file.size <= 780_000 && Object.hasOwn(formats, file.type)) return asAttachment(file, file.name)
     const canvas = document.createElement('canvas')
     const context = canvas.getContext('2d', { alpha: false })

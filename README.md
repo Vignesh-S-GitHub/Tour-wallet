@@ -13,11 +13,11 @@ TourWallet is a mobile-first PWA for trip budgeting, expense splitting, advances
 ## Cross-device group invitations
 
 1. In an organizer’s trip, open **Members & Invitations → Share trip invitation** and send the short link or trip code privately to your travelers.
-2. Each traveler can join from a username account or guest workspace. A short invite connects the whole trip across devices. Members who open the trip online see the same trip details, names, shared expenses, splits, advances, payment status, and itinerary edits.
-3. Online changes are pushed to open devices. The app checks for missed changes after reconnecting or returning to the foreground. Shared trips can be read offline and edited when connected. Local trips remain editable offline.
-4. Invites and browser workspaces created before the December 2026 reset have been retired. Installing or opening the updated app starts a fresh workspace. Previously downloaded backups remain available for manual import.
+2. Each traveler signs in or creates an account before opening and joining a live invitation. Return to **My Trips** using the same account in the same browser. Organizers can still create private trips as guests. Members who open a shared trip online see the same trip details, names, shared expenses, splits, advances, payment status and itinerary edits.
+3. Online changes are pushed to open devices. Saved trips catch up automatically after reconnecting or returning to the foreground. Shared trips can be read offline and edited when connected. Local trips remain editable offline.
+4. Travelers who already joined before account-only invitations can keep using their saved membership on that browser.
 
-Cloudflare Workers and D1 store the encrypted baseline, roster, changes and shared payment profiles. A Durable Object signals open browsers when there is a change. Each group edit is saved in order and checked against its authenticated traveler. Passwords, personal expenses, receipts and expense notes stay on the device. Deleting the organizer’s trip online closes the invitation and clears the shared records and QR photos from the service. Travelers keep their saved copies.
+Cloudflare Workers and D1 store the encrypted baseline, roster, changes and shared payment profiles. A Durable Object signals open browsers when there is a change. Each group edit is saved in order and checked against its authenticated traveler. Passwords, personal expenses, receipts and expense notes stay on the device. The service checks a registered account credential for new joins and a separate room credential for private reads, live events and changes. Exported backups keep local trip records without live invitation credentials. Deleting the organizer’s trip online closes the invitation and clears the shared records and QR photos from the service. Travelers keep their saved copies.
 
 For offline sharing, use **Download file**. Travelers can then send a join reply, which the organizer can accept from **Members & Invitations**.
 

@@ -35,20 +35,28 @@ async function endpoint(code: string, path: string) {
   const hash = await crypto.subtle.digest('SHA-256', encoder.encode('TourWallet/v2/' + code))
   return service.replace(/\/$/, '') + '/v2/rooms/' + base64(new Uint8Array(hash)) + path
 }
-async function request<T>(code: string, path: string, method: string, body?: unknown, ownerToken?: string): Promise<T> {
+async function requestJson<T>(url: string, method: string, body?: unknown, roomToken?: string, accountToken?: string): Promise<T> {
   if (!navigator.onLine) throw new Error('Go online to update the shared trip.')
   const headers = new Headers()
   if (body !== undefined) headers.set('Content-Type', 'application/json')
-  if (ownerToken) headers.set('Authorization', 'Bearer ' + ownerToken)
-  const url = await endpoint(code, path)
+  if (roomToken) headers.set('Authorization', 'Bearer ' + roomToken)
+  if (accountToken) headers.set('X-TourWallet-Account', accountToken)
   let result: Response
   try {
     result = await fetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body),
-      cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout(12_000) })
+      cache: 'no-store', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(12_000) })
   } catch { throw new Error('Could not reach the trip service. Check your connection and try again.') }
   const data = await result.json().catch(() => null)
   if (!result.ok || !data) throw Object.assign(new Error(data?.error || 'The trip service is temporarily unavailable.'), { status: result.status })
   return data as T
+}
+
+async function request<T>(code: string, path: string, method: string, body?: unknown, roomToken?: string, accountToken?: string) {
+  return requestJson<T>(await endpoint(code, path), method, body, roomToken, accountToken)
+}
+
+export async function registerSharingAccount(id: string, token: string) {
+  await requestJson(service.replace(/\/$/, '') + '/v2/sharing-accounts', 'POST', { accountId: id }, undefined, token)
 }
 
 const keyFor = (code: string) => crypto.subtle.importKey('raw', decodeBase64(code), 'AES-GCM', false, ['encrypt', 'decrypt'])
@@ -117,17 +125,17 @@ export async function publishRoster(room: LiveRoster, snapshot: string, owner: s
   return decodeMembers(key, data.members)
 }
 
-export async function readInvitation(code: string) {
+export async function readInvitation(code: string, accountToken: string) {
   const key = await keyFor(code)
-  const room = await request<Room>(code, '', 'GET')
+  const room = await request<Room>(code, '', 'GET', undefined, undefined, accountToken)
   return { snapshot: await inflate(await decrypt(key, room.snapshot, 'snapshot')), members: await decodeMembers(key, room.members) }
 }
 type EncryptedEdit = { sequence: number; operation: string; actor: string; body: string }
 
-export async function fetchTripChanges(code: string, after?: number) {
-  const key = await keyFor(code)
+export async function fetchTripChanges(room: LiveRoster, after?: number) {
+  const key = await keyFor(room.code)
   const data = await request<Room & { active: boolean; edits: EncryptedEdit[] }>(
-    code, '/sync?after=' + (after ?? 0) + (after === undefined ? '&bootstrap=1' : ''), 'GET')
+    room.code, '/sync?after=' + (after ?? 0) + (after === undefined ? '&bootstrap=1' : ''), 'GET', undefined, room.ownerToken || room.memberToken)
   const edits = await Promise.all(data.edits.map(async ({ sequence, actor, operation, body }) => {
     let action: unknown
     try {
@@ -149,12 +157,14 @@ export async function publishTripChange(room: LiveRoster, actor: string, operati
   await request(room.code, '/sync', 'POST', { operation, after, body }, room.ownerToken || room.memberToken)
 }
 
-export async function openTripEvents(code: string) {
-  return new WebSocket((await endpoint(code, '/events')).replace(/^http/, 'ws'))
+export async function openTripEvents(room: LiveRoster) {
+  const token = room.ownerToken || room.memberToken
+  if (!token) throw new Error('Reopen your invitation to connect this browser.')
+  return new WebSocket((await endpoint(room.code, '/events')).replace(/^http/, 'ws'), ['tourwallet', token])
 }
-export async function joinLiveRoster(code: string, member: Person, memberToken?: string) {
+export async function joinLiveRoster(code: string, member: Person, roomToken: string, accountToken?: string) {
   const key = await keyFor(code)
-  const roster = await request<Room>(code, '/members', 'POST', await encodeMember(key, member), memberToken)
+  const roster = await request<Room>(code, '/members', 'POST', await encodeMember(key, member), roomToken, accountToken)
   const members = await decodeMembers(key, roster.members)
   if (!members.some(item => item.id === member.id)) throw new Error('Could not add you to the member list. Try the invitation again.')
   return { members, paymentAuthorized: Boolean(roster.paymentAuthorized) }
@@ -177,9 +187,9 @@ export async function publishPayment(room: LiveRoster, member: Person, version: 
   await request(room.code, '/payments/' + encodeURIComponent(member.id), 'PUT', { body, version, previous: previous || null }, room.ownerToken || room.memberToken)
 }
 
-export async function readPayment(code: string, id: string) {
-  const data = await request<{ version: string; body: string }>(code, '/payments/' + encodeURIComponent(id), 'GET')
-  const details = JSON.parse(decoder.decode(await decrypt(await keyFor(code), data.body, 'payment:' + id))) as { upi?: unknown; qr?: Attachment }
+export async function readPayment(room: LiveRoster, id: string) {
+  const data = await request<{ version: string; body: string }>(room.code, '/payments/' + encodeURIComponent(id), 'GET', undefined, room.ownerToken || room.memberToken)
+  const details = JSON.parse(decoder.decode(await decrypt(await keyFor(room.code), data.body, 'payment:' + id))) as { upi?: unknown; qr?: Attachment }
   const upi = typeof details.upi === 'string' && /^[a-zA-Z0-9._-]{2,128}@[a-zA-Z0-9.-]{2,64}$/.test(details.upi) ? details.upi : undefined
   const qr = qrPhotoUrl(details.qr) ? details.qr : undefined
   return { upi, qr, version: data.version }

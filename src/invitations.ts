@@ -1,5 +1,5 @@
 import { isLiveCode, readInvitation } from './live-roster'
-import { categories, type Activity, type Expense, type Payment, type Person, type Trip } from './model'
+import { categories, type Activity, type Attachment, type Expense, type Payment, type Person, type Trip } from './model'
 
 const maxFileBytes = 4_000_000
 const maxLinkChars = 24_000
@@ -36,13 +36,26 @@ function traveler(data: unknown): Person {
   return { id: identifier(member.id), name: text(member.name, 50).trim(), avatar: avatarKeys.find(key => key === member.avatar) }
 }
 
-function invitedTrip(data: unknown): Trip {
+const upiPattern = /^[A-Za-z0-9._-]{2,128}@[A-Za-z0-9.-]{2,64}$/
+
+function backupAttachment(data: unknown, allowed: string[]): Attachment | undefined {
+  if (data === undefined) return undefined
+  const item = record(data)
+  const type = option(item.type, allowed)
+  const prefix = 'data:' + type + ';base64,'
+  const content = text(item.data, 2_800_000)
+  if (!content.startsWith(prefix) || !/^[A-Za-z0-9+/]+={0,2}$/.test(content.slice(prefix.length))) return invalid()
+  return { type, data: content, name: text(item.name, 255) }
+}
+
+export function validatedTrip(data: unknown, local = false): Trip {
   const trip = record(data)
   const owner = identifier(trip.owner)
   const members = list(trip.members, 100).map(data => {
     const member = traveler(data)
-    const upi = record(data).upi
-    if (member.id === owner && typeof upi === 'string' && /^[A-Za-z0-9._-]{2,128}@[A-Za-z0-9.-]{2,64}$/.test(upi)) member.upi = upi
+    const original = record(data)
+    if ((local || member.id === owner) && typeof original.upi === 'string' && upiPattern.test(original.upi)) member.upi = original.upi
+    if (local) member.qr = backupAttachment(original.qr, ['image/png', 'image/jpeg', 'image/webp'])
     return member
   })
   const ids = new Set(members.map(member => member.id))
@@ -60,8 +73,10 @@ function invitedTrip(data: unknown): Trip {
     const weights = item.weights === undefined ? undefined : Object.fromEntries(
       Object.entries(record(item.weights)).map(([id, share]) => [memberId(id), integer(share)]))
     return { id: identifier(item.id), title: text(item.title, 80), category: option(item.category, categories), amount,
-      payer: memberId(item.payer), kind: option(item.kind, ['shared', 'fund']), date: date(item.date),
-      method: option(item.method, ['equal', 'selected', 'custom', 'percentage']), shares: Object.fromEntries(entries), weights, notes: '' }
+      payer: memberId(item.payer), kind: option(item.kind, local ? ['shared', 'fund', 'personal'] : ['shared', 'fund']), date: date(item.date),
+      method: option(item.method, ['equal', 'selected', 'custom', 'percentage']), shares: Object.fromEntries(entries), weights,
+      notes: local ? text(item.notes ?? '', 500, 0) : '',
+      receipt: local ? backupAttachment(item.receipt, ['image/png', 'image/jpeg', 'image/webp', 'application/pdf']) : undefined }
   })
   const payments = list(trip.payments, 5000).map((entry): Payment => {
     const item = record(entry)
@@ -84,7 +99,7 @@ function invitedTrip(data: unknown): Trip {
 }
 
 export function inviteFor(trip: Trip, key: string): Invite {
-  const invite: Invite = { version: 1, kind: 'invite', key, trip: invitedTrip({ ...trip,
+  const invite: Invite = { version: 1, kind: 'invite', key, trip: validatedTrip({ ...trip,
     expenses: trip.expenses.filter(item => item.kind !== 'personal'),
   }) }
   if (new Blob([JSON.stringify(invite)]).size > maxFileBytes) throw new Error('The trip is too large to send in one invitation.')
@@ -101,7 +116,7 @@ export function parseExchange(source: string): Exchange {
   try { data = JSON.parse(source) } catch { return invalid() }
   const value = record(data)
   if (value.version !== 1 || typeof value.key !== 'string' || !keyPattern.test(value.key)) return invalid()
-  if (value.kind === 'invite') return { version: 1, kind: 'invite', key: value.key, trip: invitedTrip(value.trip) }
+  if (value.kind === 'invite') return { version: 1, kind: 'invite', key: value.key, trip: validatedTrip(value.trip) }
   if (value.kind === 'reply') return { version: 1, kind: 'reply', key: value.key, tripId: identifier(value.tripId), traveler: traveler(value.traveler) }
   return invalid()
 }
@@ -140,9 +155,10 @@ export function tokenFromLink(value: string) {
   }
 }
 
-export async function exchangeFromToken(token: string): Promise<Exchange> {
+export async function exchangeFromToken(token: string, accountToken?: string): Promise<Exchange> {
   if (isLiveCode(token)) {
-    const { snapshot, members } = await readInvitation(token)
+    if (!accountToken) throw new Error('Sign in to open this invitation.')
+    const { snapshot, members } = await readInvitation(token, accountToken)
     const data = parseExchange(snapshot)
     if (data.kind !== 'invite') return invalid()
     data.trip.members = mergeRoster(data.trip.members, members)

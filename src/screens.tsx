@@ -117,27 +117,44 @@ export function ExpenseScreen({ trip, open, add }: { trip: Trip; open: (expense:
   </>
 }
 
+function SettlementPeople({ trip, from, to }: { trip: Trip; from: string; to: string }) {
+  return <span className="settlement-people">
+    <b>{person(trip, from)}</b>
+    <span><ArrowRight size={13} aria-hidden="true"/> <span>{person(trip, to)}</span></span>
+  </span>
+}
+
 export function Balances({ trip, actor, open, review }: { trip: Trip; actor: string; open: (target: PaymentTarget) => void; review: (payment: Payment, operation: 'confirm' | 'withdraw') => void }) {
   const book = ledger(trip)
   const net = book.net[actor] || 0
   return <>
-    <div className="balance-banner" style={{ backgroundImage: 'url(' + asset('ooty-banner') + ')' }}/>
+    <div className="balance-banner"><img src={asset(trip.image)} alt=""/></div>
     <div className="notice settlement-notice"><Banknote size={22}/><div><b>Settlement tracking</b><p>Track who owes whom. Payments happen in your UPI app or in cash.</p></div></div>
     <div className="balance-hero panel"><span className="tile-icon mint">{net < 0 ? <ArrowUpRight size={24}/> : <ArrowDownLeft size={24}/>}</span><div><span>{net < 0 ? 'You owe' : net > 0 ? 'You’ll receive' : 'Your balance'}</span><strong>{inr(Math.abs(net))}</strong></div><p>Only confirmed settlements change the balance.</p></div>
     <div className="dashboard-bottom">
       <section><SectionHead title="Who pays whom"/>{book.settlements.length ?
-      <div className="panel rows">{book.settlements.map(item => <div className="member-row" key={item.from + item.to}><Avatar member={trip.members.find(member => member.id === item.from)}/><span className="row-title"><b>{person(trip, item.from)} <ArrowRight size={13}/> {person(trip, item.to)}</b><small>Settlement</small></span><b>{inr(item.amount)}</b>{(actor === item.from || actor === item.to) && paymentLimit(trip, 'settlement', item.from, item.to) > 0 && <button className="button secondary small" onClick={() => open({ ...item, kind: 'settlement' })}>{actor === item.from ? 'Settle' : 'Cash'}</button>}</div>)}</div> :
-      <Empty title="Everyone is settled" description="Shared expenses and confirmed payments are balanced."/>}</section>
+        <div className="panel rows">{book.settlements.map(item => <div className="settlement-row" key={item.from + item.to}>
+          <Avatar member={trip.members.find(member => member.id === item.from)}/>
+          <SettlementPeople trip={trip} from={item.from} to={item.to}/>
+          <b className="settlement-amount">{inr(item.amount)}</b>
+          {(actor === item.from || actor === item.to) && paymentLimit(trip, 'settlement', item.from, item.to) > 0 && <button className="button secondary small settlement-action" onClick={() => open({ ...item, kind: 'settlement' })}>{actor === item.from ? 'Settle' : 'Cash'}</button>}
+        </div>)}</div> :
+        <Empty image={asset('expense-journal', 'webp')} title="Everyone is settled" description="Shared expenses and confirmed payments are balanced."/>}</section>
       <section><SectionHead title="Payment history"/>{trip.payments.length ?
-      <div className="panel rows">{[...trip.payments].reverse().map(payment => <div className="payment-row" key={payment.id}>
-        <div className="member-row"><span className={'tile-icon ' + (payment.kind === 'advance' ? 'sky' : 'mint')}><Banknote size={19}/></span><span className="row-title"><b>{person(trip, payment.from)} <ArrowRight size={13}/> {person(trip, payment.to)}</b><small>{payment.kind === 'advance' ? 'Contribution' : 'Settlement'} · {payment.method === 'upi' ? 'UPI' : payment.method === 'opening' ? 'Own funds' : 'Cash'} · {dateText(payment.date)}</small></span><span className="row-money"><b>{inr(payment.amount)}</b><span className={'status-pill ' + payment.status}>{payment.status}</span></span></div>
-        {payment.status === 'reported' && (actor === payment.from || actor === payment.to) && <div className="payment-review">{actor === payment.to && <button className="button primary small" onClick={() => review(payment, 'confirm')}>Confirm receipt</button>}<button className="button secondary small" onClick={() => review(payment, 'withdraw')}>Withdraw report</button></div>}
-      </div>)}</div> : <Empty title="No payments recorded" description="Reported and confirmed payments will appear here."/>}</section>
+        <div className="panel rows">{[...trip.payments].reverse().map(payment => <div className="payment-row" key={payment.id}>
+          <div className="settlement-row"><span className={'tile-icon ' + (payment.kind === 'advance' ? 'sky' : 'mint')}><Banknote size={19}/></span>
+            <div className="settlement-details"><SettlementPeople trip={trip} from={payment.from} to={payment.to}/>
+              <small>{payment.kind === 'advance' ? 'Contribution' : 'Settlement'} · {payment.method === 'upi' ? 'UPI' : payment.method === 'opening' ? 'Own funds' : 'Cash'} · {dateText(payment.date)}</small>
+            </div>
+            <div className="settlement-amount"><b>{inr(payment.amount)}</b><span className={'status-pill ' + payment.status}>{payment.status}</span></div>
+          </div>
+          {payment.status === 'reported' && (actor === payment.from || actor === payment.to) && <div className="payment-review">{actor === payment.to && <button className="button primary small" onClick={() => review(payment, 'confirm')}>Confirm receipt</button>}<button className="button secondary small" onClick={() => review(payment, 'withdraw')}>Withdraw report</button></div>}
+        </div>)}</div> : <Empty title="No payments recorded" description="Reported and confirmed payments will appear here."/>}</section>
     </div>
   </>
 }
 
-export function Members({ trip, actor, profile, add, share, openReply, liveStatus }: { trip: Trip; actor: string; profile: () => void; add: () => void; share: () => void; openReply: () => void; liveStatus?: string }) {
+export function Members({ trip, actor, profile, add, share, openReply, tripNotice }: { trip: Trip; actor: string; profile: () => void; add: () => void; share: () => void; openReply: () => void; tripNotice?: string }) {
   const organizer = trip.owner === actor
   return <>
     <section className="members-banner" style={{ backgroundImage: 'linear-gradient(0deg,#093d29b0,#083b2926),url(' + asset('ooty-banner') + ')' }}>
@@ -147,12 +164,12 @@ export function Members({ trip, actor, profile, add, share, openReply, liveStatu
       <section><div className="panel rows">{trip.members.map(member => <div className="member-row" key={member.id}><Avatar member={member}/><span className="row-title"><b>{member.name}{member.id === actor && <small> · You</small>}</b></span><span className={'status-pill ' + (member.id === trip.owner ? 'confirmed' : 'neutral')}>{member.id === trip.owner && <Crown size={13}/>}{member.id === trip.owner ? 'Organizer' : 'Member'}</span></div>)}</div></section>
       <section><SectionHead title="Cross-device invitations"/>
         <div className="panel settings-card invite-settings">
-          {liveStatus && <SettingRow icon={<UsersRound size={20}/>} title={liveStatus}/>}
+          {tripNotice && <p className="trip-sync-status invitation-notice" role="status"><CloudOff size={15}/> {tripNotice}</p>}
           {organizer ? <>
-            {!trip.completed && <SettingRow icon={<Link2 size={21}/>} title="Share trip invitation" detail="Send a short link or trip code" onClick={share}/>}
+            {!trip.completed && <SettingRow icon={<Link2 size={21}/>} title="Share trip invitation" detail="Send a link for travelers to join with an account" onClick={share}/>}
             {!trip.completed && <SettingRow icon={<Upload size={20}/>} title="Open a join reply" detail="Add a traveler who sent you their reply" onClick={openReply}/>}
             <SettingRow icon={<UsersRound size={20}/>} title="Add Traveler" detail="Include someone in trip splits" onClick={add}/>
-          </> : trip.shareKey && !liveStatus && <>
+          </> : trip.shareKey && !trip.liveRoster?.published && !trip.liveRoster?.closed && <>
             <SettingRow icon={<Link2 size={20}/>} title="Connect to the shared trip" detail="Open the organizer’s short invite or trip code" onClick={openReply}/>
             <SettingRow icon={<Upload size={20}/>} title="Send join reply" detail="For a trip shared as an offline file" onClick={share}/>
           </>}
@@ -193,7 +210,7 @@ export function SettingsView({ theme, name, avatar, editName, setTheme, open, lo
   theme: 'light' | 'dark'; name: string; avatar?: Person; editName: () => void; setTheme: (theme: 'light' | 'dark') => void; open: () => void;
   localBackup: () => void; upload: () => void; accountAction: () => void; pdf?: () => void; csv?: () => void; install: () => void; installable: boolean
 }) {
-  const { account, online } = useStore()
+  const { account } = useStore()
   return <div className="dashboard-bottom settings-grid">
     <section><SectionHead title="Profile & appearance"/><div className="panel settings-card">
       <div className="settings-profile">
@@ -214,7 +231,6 @@ export function SettingsView({ theme, name, avatar, editName, setTheme, open, lo
       <SettingRow icon={<CloudOff size={19}/>} title="Offline mode" detail="Your saved trip data is available offline"/>
       <SettingRow icon={<Download size={19}/>} title="Local Backup" detail="Save all your own trips as JSON" onClick={localBackup}/>
       <SettingRow icon={<Upload size={19}/>} title="Restore from backup" detail="Import trips from a TourWallet JSON file" onClick={upload}/>
-      <SettingRow icon={online ? <Cloud size={19}/> : <CloudOff size={19}/>} title={online ? 'On this device' : 'Offline'} detail="Trip changes are saved on this device."/>
       {csv && <SettingRow icon={<FileSpreadsheet size={19}/>} title="Export CSV" detail="Expenses and payment history for the selected trip" onClick={csv}/>}
       {pdf && <SettingRow icon={<FileText size={19}/>} title="Export PDF" detail="Budget, expenses and balances for the selected trip" onClick={pdf}/>}
     </div></section>

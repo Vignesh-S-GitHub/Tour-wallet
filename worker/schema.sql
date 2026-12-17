@@ -29,3 +29,8 @@ CREATE TABLE IF NOT EXISTS shared_trip_edits (
   PRIMARY KEY (room_id, sequence),
   UNIQUE (room_id, operation)
 );
+
+CREATE TABLE IF NOT EXISTS sharing_accounts (
+  token_hash TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL UNIQUE
+);

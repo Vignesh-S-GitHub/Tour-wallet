@@ -1,11 +1,36 @@
-import { defineConfig } from 'vite'
+import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwind from '@tailwindcss/vite'
 import { VitePWA } from 'vite-plugin-pwa'
 
-export default defineConfig({
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, '.', 'VITE_')
+  const api = new URL(env.VITE_ROSTER_API || 'https://tourwallet-roster.vigneshshanmugam.workers.dev')
+  if (api.protocol !== 'https:' && !(api.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(api.hostname))) {
+    throw new Error('The shared trip service must use HTTPS.')
+  }
+  const events = api.origin.replace(/^http/, 'ws')
+  const policy = [
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob:",
+    "font-src 'self'",
+    "connect-src 'self' data: blob: " + api.origin + ' ' + events,
+    "object-src 'none'",
+    "base-uri 'none'",
+    "form-action 'self'",
+  ].join('; ')
+  return {
   base: './',
-  plugins: [react(), tailwind(), VitePWA({
+  plugins: [react(), tailwind(), {
+    name: 'tourwallet-content-policy',
+    apply: 'build',
+    transformIndexHtml: () => [
+      { tag: 'meta', attrs: { 'http-equiv': 'Content-Security-Policy', content: policy }, injectTo: 'head-prepend' },
+      { tag: 'meta', attrs: { name: 'referrer', content: 'no-referrer' }, injectTo: 'head-prepend' },
+    ],
+  }, VitePWA({
     registerType: 'autoUpdate',
     includeAssets: ['art/*.png'],
     workbox: { globPatterns: ['**/*.{js,css,html,png,webp,woff2}'], cleanupOutdatedCaches: true },
@@ -19,4 +44,5 @@ export default defineConfig({
       ],
     },
   })],
+  }
 })

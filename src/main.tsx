@@ -51,7 +51,6 @@ function App() {
   const [day, setDay] = useState(1)
   const [flash, setFlash] = useState('')
   const [rosterUnavailable, setRosterUnavailable] = useState(false)
-  const [liveConnected, setLiveConnected] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const [installPrompt, setInstallPrompt] = useState<InstallPrompt>()
   const [initError, setInitError] = useState('')
@@ -60,7 +59,9 @@ function App() {
   const trip = trips.find(item => item.id === profile.active) || trips[0]
   const selectedExpense = modal?.type === 'expense' ? trip?.expenses.find(item => item.id === modal.item.id) : undefined
   const tripId = trip?.id
-  const rosterCode = trip?.liveRoster?.published ? trip.liveRoster.code : ''
+  const roster = trip?.liveRoster
+  const rosterCode = roster?.published ? roster.code : ''
+  const rosterToken = roster?.ownerToken || roster?.memberToken
   const notify = (message: string) => {
     window.clearTimeout(flashTimer.current)
     setFlash(message)
@@ -86,7 +87,6 @@ function App() {
   useEffect(() => { setDay(1); setEditing(undefined); setDraft(undefined) }, [trip?.id])
   useEffect(() => {
     setRosterUnavailable(false)
-    setLiveConnected(false)
     if (!tripId || !rosterCode || !online) return
     let active = true
     let socket: WebSocket | undefined
@@ -108,9 +108,9 @@ function App() {
         })
     }
     const connect = () => {
-      if (!active || document.hidden || connecting || socket) return
+      if (!active || document.hidden || connecting || socket || !rosterToken) return
       connecting = true
-      void openTripEvents(rosterCode).then(connection => {
+      void openTripEvents({ code: rosterCode, memberToken: rosterToken }).then(connection => {
         if (!active) { connection.close(); return }
         socket = connection
         const timeout = window.setTimeout(() => {
@@ -119,14 +119,12 @@ function App() {
         connection.onopen = () => {
           window.clearTimeout(timeout)
           if (!active) return
-          setLiveConnected(true)
           pull()
         }
         connection.onmessage = pull
         connection.onclose = () => {
           window.clearTimeout(timeout)
           if (socket === connection) socket = undefined
-          if (active) setLiveConnected(false)
         }
         connection.onerror = () => connection.close()
       }).catch(() => {}).finally(() => { connecting = false })
@@ -147,7 +145,32 @@ function App() {
       document.removeEventListener('visibilitychange', resume)
       window.removeEventListener('focus', resume)
     }
-  }, [profile.id, tripId, rosterCode, online])
+  }, [profile.id, tripId, rosterCode, rosterToken, online])
+  useEffect(() => {
+    if (!profile.id || !online) return
+    let pending = false
+    let active = true
+    const catchUp = async () => {
+      if (document.hidden || pending) return
+      pending = true
+      try {
+        for (const saved of useStore.getState().trips) {
+          if (!active || document.hidden || useStore.getState().profile.id !== profile.id) break
+          if (saved.id !== tripId && saved.liveRoster?.published) {
+            await syncTripMembers(profile.id, saved.id, saved.liveRoster.code).catch(() => {})
+          }
+        }
+      } finally { pending = false }
+    }
+    void catchUp()
+    const interval = window.setInterval(catchUp, 30000)
+    document.addEventListener('visibilitychange', catchUp)
+    return () => {
+      active = false
+      window.clearInterval(interval)
+      document.removeEventListener('visibilitychange', catchUp)
+    }
+  }, [profile.id, online, tripId])
   useEffect(() => { document.title = route === 'home' ? 'TourWallet — Plan Together. Spend Smarter.' : (pageTitles[route] || 'Welcome') + ' · TourWallet' }, [route])
 
   if (!ready) return <div className="onboarding splash">
@@ -160,10 +183,10 @@ function App() {
   const displayName = profileName(profile, account)
   const profileAvatar = displayName ? { id: actor, name: displayName, avatar: actorMember?.avatar } : undefined
   const greeting = 'Hi, ' + (displayName || 'traveler')
-  const liveStatus = trip?.liveRoster?.closed ? 'Shared trip closed' : rosterCode ?
-    !online ? 'Offline · saved trip' : rosterUnavailable ? 'Connection unavailable · saved trip' :
-    trip?.sharedSequence === undefined ? 'Waiting for organizer to enable sharing' :
-    liveConnected ? 'Live trip sync' : 'Checking for updates' : undefined
+  const tripNotice = trip?.liveRoster?.closed ? 'This shared trip has been closed.' : rosterCode ?
+    !online ? 'Offline. Showing saved trip details.' :
+    !rosterToken ? 'Open the invitation again to connect this browser.' :
+    rosterUnavailable ? 'Connection unavailable. Showing saved trip details.' : undefined : undefined
   const showWelcome = route === 'welcome' || (!hash && !trip && !account && !localStorage.getItem(welcomeKey))
   const view = pageTitles[route] ? route : 'home'
   const title = view === 'create' && organizer && query.has('edit') ? 'Edit Trip' : view === 'expense' && editing ? 'Edit Expense' : pageTitles[view]
@@ -273,13 +296,14 @@ function App() {
               <button className="button primary" onClick={() => go('create')}><Plus size={18}/> Create a trip</button>
               <button className="button secondary" onClick={() => go('join')}><Link2 size={17}/> Join a trip</button>
             </div>
+            {!account && <button className="text-button returning-traveler" onClick={() => go('account')}>Sign in to find your trips <ArrowRight size={15}/></button>}
           </div>
         </section>}
         {view === 'create' && <TripForm key={String(query.has('edit'))} trip={query.has('edit') && organizer ? trip : undefined} done={id => { changeTrip(id); notify('Trip saved.') }}/>}
         {view === 'join' && <JoinForm key={joinToken} token={joinToken} done={(id, message) => { changeTrip(id); notify(message) }}
-          account={() => go('account?return=join&share=' + encodeURIComponent(joinToken))}/> }
+          account={pending => go('account?return=join&share=' + encodeURIComponent(pending))}/> }
         {view === 'account' && <AccountForm done={() => query.has('return') ? returnToJoin() : go('home')}
-          guest={() => void run(async () => { await signOut(); if (query.has('return')) returnToJoin(); else go('home') })}/>}
+          guest={query.has('return') ? undefined : () => void run(async () => { await signOut(); go('home') })}/>}
         {trip && <>
         {view === 'home' && <Home trip={trip} actor={actor} navigate={go} openExpense={openExpense} openActivity={openActivity} addExpense={addExpense}/>}
         {view === 'trips' && <Trips trips={trips} active={trip.id} select={changeTrip} create={() => go('create')} join={() => go('join')}/>}
@@ -294,7 +318,7 @@ function App() {
             { id: 'members', name: 'Members', icon: UsersRound }, { id: 'balances', name: 'Settlements', icon: Wallet },
             { id: 'budget', name: 'Advances', icon: Banknote }, { id: 'expense', name: 'Add Expense', icon: CirclePlus },
           ].map(({ id, name, icon: Icon }) => <button className="panel" key={id} onClick={id === 'expense' ? addExpense : () => go(id)}><span className="tile-icon mint"><Icon size={19}/></span><span>{name}</span></button>)}</div>
-          {liveStatus && <p className="trip-sync-status" role="status">{liveConnected && !rosterUnavailable ? <Cloud size={15}/> : <CloudOff size={15}/>} {liveStatus}</p>}
+          {tripNotice && <p className="trip-sync-status" role="status"><CloudOff size={15}/> {tripNotice}</p>}
           <div className="form-actions below">
             {organizer && !trip.completed && <button className="button secondary" onClick={() => setModal({ type: 'confirm', title: 'Complete this trip?', description: 'The trip will move to Completed. Your expenses and balances stay available.',
               action: () => commit(trip, { type: 'trip', value: { name: trip.name, destination: trip.destination, start: trip.start, end: trip.end, budget: trip.budget, emergency: trip.emergency, contribution: trip.contribution, image: trip.image, completed: true } }) })}><Check size={17}/> Complete trip</button>}
@@ -311,7 +335,7 @@ function App() {
         {view === 'expense' && <ExpenseForm trip={trip} existing={editing} initial={draft} next={value => { setDraft(value); go('split') }} saved={savedExpense}/>}
         {view === 'split' && (draft ? <SplitForm trip={trip} draft={draft} setDraft={setDraft} saved={savedExpense}/> : <div className="panel simple"><p>Enter an expense to choose how to split it.</p><button className="button primary" onClick={addExpense}>Add expense</button></div>)}
         {view === 'balances' && <Balances trip={trip} actor={actor} open={openPay} review={review}/>}
-        {view === 'members' && <Members trip={trip} actor={actor} profile={() => setModal({ type: 'profile' })} add={() => setModal({ type: 'local-member' })} share={() => openShare(trip.id)} openReply={() => go('join')} liveStatus={liveStatus}/>}
+        {view === 'members' && <Members trip={trip} actor={actor} profile={() => setModal({ type: 'profile' })} add={() => setModal({ type: 'local-member' })} share={() => openShare(trip.id)} openReply={() => go('join')} tripNotice={tripNotice}/>}
         {view === 'plan' && <Plan trip={trip} day={Math.min(day, Math.max(1, Math.ceil((Date.parse(trip.end) - Date.parse(trip.start)) / 86400000) + 1))} setDay={setDay} edit={openActivity}
           toggle={item => void run(() => commit(trip, { type: 'activity', value: { ...item, done: !item.done } }), item.done ? 'Activity reopened.' : 'Activity completed.')}/>}
         </>}

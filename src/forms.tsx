@@ -2,11 +2,12 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import { ArrowRight, Banknote, Check, Clipboard, Download, ExternalLink, ImageUp, Link2, QrCode, Save, Trash2, UsersRound } from 'lucide-react'
 import { asset, categories, days, inr, person, today, toCents, uid, type Activity, type Attachment, type Expense, type Person, type Split, type Trip } from './model'
 import { ledger, paymentLimit, splitAmount } from './finance'
-import { acceptTraveler, attachmentUrl, commit, createTrip, joinTrip, latestInvitation, profileName, readAttachment, setDisplayName, setProfile, useAccount, useStore } from './store'
+import { acceptTraveler, attachmentUrl, commit, createTrip, joinTrip, profileName, readAttachment, setDisplayName, setProfile, sharingCredential, useAccount, useStore } from './store'
 import { Avatar, Sheet } from './ui'
 import { download } from './exports'
 import { qrDownloadName, qrPhotoUrl, readQrPhoto } from './qr-photo'
 import { exchangeFromFile, exchangeFromToken, tokenFromLink, type Exchange } from './invitations'
+import { isLiveCode } from './live-roster'
 
 export const formValue = (data: FormData, key: string) => String(data.get(key) || '').trim()
 const moneyField = { type: 'number', min: 0, max: 999999999.99, step: '.01', inputMode: 'decimal' as const }
@@ -64,7 +65,7 @@ export function TripForm({ trip, done }: { trip?: Trip; done: (id: string) => vo
   </Form></div>
 }
 
-export function AccountForm({ done, guest }: { done: () => void; guest: () => void }) {
+export function AccountForm({ done, guest }: { done: () => void; guest?: () => void }) {
   const [mode, setMode] = useState<'login' | 'register'>('login')
   return <div className="form-panel panel">
     <div className="segments join-tabs" role="group" aria-label="Account action">
@@ -81,9 +82,9 @@ export function AccountForm({ done, guest }: { done: () => void; guest: () => vo
       <label>Username<input name="username" required maxLength={32} autoComplete="username" autoCapitalize="none" spellCheck={false}/></label>
       <label>Password<input name="password" type="password" required maxLength={128} minLength={mode === 'register' ? 10 : undefined} autoComplete={mode === 'register' ? 'new-password' : 'current-password'}/></label>
       {mode === 'register' && <label>Confirm password<input name="confirmation" type="password" required maxLength={128} autoComplete="new-password"/></label>}
-      <p className="hint">Accounts and guest trips are stored separately in this browser.</p>
+      <p className="hint">{guest ? 'Accounts and guest trips are stored separately in this browser.' : 'Use this same account in this browser to return to the shared trip.'}</p>
     </Form>
-    <button className="button secondary account-guest" onClick={guest}>Continue as guest</button>
+    {guest && <button className="button secondary account-guest" onClick={guest}>Continue as guest</button>}
   </div>
 }
 
@@ -95,22 +96,32 @@ export function DisplayNameForm({ name, close, done }: { name: string; close: ()
   </Sheet>
 }
 
-export function JoinForm({ token, done, account }: { token: string; done: (id: string, message: string) => void; account: () => void }) {
+export function JoinForm({ token, done, account }: { token: string; done: (id: string, message: string) => void; account: (pending: string) => void }) {
   const name = useStore(state => profileName(state.profile, state.account))
   const signedIn = useStore(state => Boolean(state.account))
   const [exchange, setExchange] = useState<Exchange>()
-  const [loading, setLoading] = useState(Boolean(token))
+  const requiresAccount = Boolean(token && !signedIn)
+  const [loading, setLoading] = useState(Boolean(token) && !requiresAccount)
   const [loadError, setLoadError] = useState('')
   const [mode, setMode] = useState<'link' | 'file'>('link')
   useEffect(() => {
+    if (!token || requiresAccount) return
     let active = true
-    if (token) void exchangeFromToken(token).then(latestInvitation).then(data => { if (active) setExchange(data) })
+    setLoading(true)
+    setLoadError('')
+    void (async () => exchangeFromToken(token, isLiveCode(token) ? await sharingCredential() : undefined))()
+      .then(data => { if (active) setExchange(data) })
       .catch(error => { if (active) setLoadError(error.message) })
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
-  }, [token])
+  }, [token, requiresAccount])
   return <div className="form-panel panel">
     <img className="join-art" src={asset('join-board')} alt=""/>
+    {requiresAccount ? <div className="form invite-gate">
+      <h2>Sign in to join the trip</h2>
+      <p>Your shared trip will be saved to your account in this browser.</p>
+      <button className="button primary" onClick={() => account(token)}>Sign in or create an account <ArrowRight size={17}/></button>
+    </div> : <>
     {loading && <p className="join-intro" role="status">Opening invitation…</p>}
     {!loading && !exchange && <>
       <p className="join-intro">Open your organizer’s short link, trip code, or invitation file.</p>
@@ -120,8 +131,11 @@ export function JoinForm({ token, done, account }: { token: string; done: (id: s
         <button className={mode === 'file' ? 'selected' : ''} aria-pressed={mode === 'file'} onClick={() => setMode('file')}><Download size={16}/> Invite file</button>
       </div>
       <Form key={mode} label="Open invitation" icon={<ArrowRight size={17}/>} submit={async fields => {
-        if (mode === 'link') setExchange(await latestInvitation(await exchangeFromToken(tokenFromLink(formValue(fields, 'link')))))
-        else {
+        if (mode === 'link') {
+          const code = tokenFromLink(formValue(fields, 'link'))
+          if (!signedIn) { account(code); return }
+          setExchange(await exchangeFromToken(code, isLiveCode(code) ? await sharingCredential() : undefined))
+        } else {
           const file = fields.get('invitation')
           if (!(file instanceof File) || !file.size) throw new Error('Choose the TourWallet invitation file.')
           setExchange(await exchangeFromFile(file))
@@ -145,18 +159,18 @@ export function JoinForm({ token, done, account }: { token: string; done: (id: s
       {exchange.kind === 'invite' ? <>
         <div className="invite-preview notice"><Link2 size={20}/><div><b>{exchange.trip.name}</b><p>{exchange.trip.destination} · {person(exchange.trip, exchange.trip.owner)} invited you.</p></div></div>
         <label>Your name<input name="name" required maxLength={50} defaultValue={name} placeholder="Your name in the trip"/></label>
-        <p className="hint">{exchange.liveCode ? 'Joining gives you access to the group’s shared trip.' :
+        <p className="hint">{exchange.liveCode ? 'Find this shared trip again in My Trips after signing in on this browser.' :
           'This saves a trip copy in your ' + (signedIn ? 'account' : 'guest workspace') + '. Send your join reply to the organizer so they can add you to their copy.'}</p>
       </> : <p className="notice"><UsersRound size={20}/> Add {exchange.traveler.name} to this trip?</p>}
     </Form>}
-    {!signedIn && token && <button className="button secondary account-guest" onClick={account}>Sign in to use your account</button>}
+    </>}
   </div>
 }
 
 export function ShareTripSheet({ data, link, code, close, copy }: { data: Exchange; link: string; code?: string; close: () => void; copy: (value: string) => void }) {
   const invite = data.kind === 'invite'
   return <Sheet title={invite ? 'Share trip invitation' : 'Send join reply'} close={close} description={invite ?
-    (code ? 'Travelers join the shared trip when they open the link and enter their name.' : 'Send this file to give travelers an offline copy of the trip.') :
+    (code ? 'Travelers sign in or create an account in their browser before joining.' : 'Send this file to give travelers an offline copy of the trip.') :
     'Send this to the organizer. They can open it and add you to their trip.'}>
     <div className="form">
       {code && <label>Trip code<input readOnly value={code} onFocus={event => event.currentTarget.select()}/></label>}
