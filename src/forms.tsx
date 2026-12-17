@@ -4,6 +4,7 @@ import { asset, categories, days, inr, person, today, toCents, uid, type Activit
 import { ledger, paymentLimit, splitAmount } from './finance'
 import { acceptTraveler, attachmentUrl, commit, createTrip, joinTrip, profileName, readAttachment, resetAccountPassword, setDisplayName, setProfile, setRecoveryCode, sharingCredential, useAccount, useStore } from './store'
 import { Avatar, Sheet } from './ui'
+import { ChoiceField, DateField, TimeField } from './fields'
 import { download } from './exports'
 import { qrDownloadName, qrPhotoUrl, readQrPhoto } from './qr-photo'
 import { exchangeFromFile, exchangeFromToken, tokenFromLink, type Exchange } from './invitations'
@@ -26,6 +27,18 @@ export function Form({ children, submit, label, icon, disabled = false, classNam
   }
   return <form className={'form ' + className} onSubmit={onSubmit}>{children}{error && <p role="alert" className="error">{error}</p>}<button className="button primary form-submit" disabled={busy || disabled}>{icon || <Check size={17}/>} {busy ? 'Saving…' : label}</button></form>
 }
+const tripCovers = [
+  { value: 'ooty-banner', label: 'Ooty hills' },
+  { value: 'goa', label: 'Goa coast' },
+  { value: 'munnar', label: 'Munnar mountains' },
+]
+const expenseKinds = [
+  { value: 'shared', label: 'Shared · paid by a member' },
+  { value: 'fund', label: 'Group fund · paid from advances' },
+  { value: 'personal', label: 'Personal · excluded from trip budget' },
+]
+const paymentMethods = [{ value: 'upi', label: 'UPI' }, { value: 'cash', label: 'Cash' }]
+
 export function TripForm({ trip, done }: { trip?: Trip; done: (id: string) => void }) {
   const name = useStore(state => profileName(state.profile, state.account))
   const profile = useStore(state => state.profile)
@@ -56,13 +69,13 @@ export function TripForm({ trip, done }: { trip?: Trip; done: (id: string) => vo
     {!trip && <label>Your name<input name="display" required maxLength={50} defaultValue={name} placeholder="Enter your name"/></label>}
     <label>Trip name<input name="name" required maxLength={64} defaultValue={trip?.name} placeholder="Name your trip"/></label>
     <label>Destination<input name="destination" required maxLength={80} defaultValue={trip?.destination} placeholder="City or region"/></label>
-    <div className="form-grid"><label>Start date<input name="start" type="date" required defaultValue={trip?.start || today()}/></label><label>End date<input name="end" type="date" required defaultValue={trip?.end || today()}/></label></div>
+    <div className="form-grid"><label>Start date<DateField label="Start date" name="start" initialValue={trip?.start || today()}/></label><label>End date<DateField label="End date" name="end" initialValue={trip?.end || today()}/></label></div>
     <div className="form-grid"><label>Total budget (₹)<input {...moneyField} name="budget" required min=".01" defaultValue={trip ? trip.budget / 100 : undefined} placeholder="Enter an amount"/></label><label>Reserve (₹)<input {...moneyField} name="emergency" defaultValue={trip ? trip.emergency / 100 : 0}/></label></div>
     <div className="form-grid"><label>Per person (₹)<input {...moneyField} name="contribution" aria-describedby="advance-hint" defaultValue={trip ? trip.contribution / 100 : undefined} placeholder={trip ? undefined : 'Auto from budget'}/></label>
-    {trip ? <label>Trip cover<select name="image" defaultValue={trip.image}><option value="ooty-banner">Ooty hills</option><option value="goa">Goa coast</option><option value="munnar">Munnar mountains</option></select></label> : <label>Travelers<input type="number" name="size" defaultValue="4" min="1" max="100" required/></label>}</div>
+    {trip ? <label>Trip cover<ChoiceField label="Trip cover" name="image" options={tripCovers} defaultValue={trip.image}/></label> : <label>Travelers<input type="number" name="size" defaultValue="4" min="1" max="100" required/></label>}</div>
     <p className="hint" id="advance-hint">Planned advance for each traveler.</p>
     {!trip && <label>Other travelers <span className="muted">(optional)</span><textarea name="travelers" maxLength={500} rows={2} placeholder="Enter names separated by commas"/></label>}
-    {!trip && <label>Trip cover<select name="image"><option value="ooty-banner">Ooty hills</option><option value="goa">Goa coast</option><option value="munnar">Munnar mountains</option></select></label>}
+    {!trip && <label>Trip cover<ChoiceField label="Trip cover" name="image" options={tripCovers} defaultValue={tripCovers[0].value}/></label>}
   </Form></div>
 }
 
@@ -267,10 +280,11 @@ export function ExpenseForm({ trip, existing, initial, next, saved }: { trip: Tr
   }}>
     <label>Expense title<input name="title" required maxLength={80} defaultValue={editing?.title} placeholder="What did you pay for?"/></label>
     <div className="form-grid"><label>Amount (₹)<input {...moneyField} min=".01" name="amount" required defaultValue={editing ? editing.amount / 100 : undefined} placeholder="0.00"/></label>
-    <label>Category<select name="category" defaultValue={editing?.category}>{categories.map(category => <option key={category}>{category}</option>)}</select></label></div>
-    <label>Expense type<select value={kind} onChange={event => setKind(event.target.value as Expense['kind'])}><option value="shared">Shared · paid by a member</option><option value="fund">Group fund · paid from advances</option><option value="personal">Personal · excluded from trip budget</option></select></label>
-    <div className="form-grid"><label>{kind === 'fund' ? 'Recorded by' : 'Paid by'}<select value={payer} onChange={event => setPayer(event.target.value)} disabled={actor !== trip.owner}>{trip.members.map(member => <option key={member.id} value={member.id}>{member.name}</option>)}</select></label>
-    <label>Date<input type="date" name="date" required defaultValue={editing?.date || today()}/></label></div>
+    <label>Category<ChoiceField label="Category" name="category" options={categories} defaultValue={editing?.category || categories[0]}/></label></div>
+    <label>Expense type<ChoiceField label="Expense type" options={expenseKinds} value={kind} onValueChange={value => setKind(value as Expense['kind'])}/></label>
+    <div className="form-grid"><label>{kind === 'fund' ? 'Recorded by' : 'Paid by'}<ChoiceField label={kind === 'fund' ? 'Recorded by' : 'Paid by'} value={payer} onValueChange={setPayer}
+      options={trip.members.map(member => ({ value: member.id, label: member.name }))} disabled={actor !== trip.owner}/></label>
+    <label>Date<DateField label="Date" name="date" initialValue={editing?.date || today()}/></label></div>
     {kind !== 'personal' && <div className="split-form-hint"><UsersRound size={18}/><span><b>Split With</b><small>{initial?.selected.length ?? (editing ? Object.keys(editing.shares).length : trip.members.length)} travelers selected</small></span></div>}
     <details className="expense-notes" open={editing?.notes ? true : undefined}><summary>Notes (optional)</summary><textarea aria-label="Notes" name="notes" maxLength={500} defaultValue={editing?.notes} rows={2}/></details>
     <label>Receipt <span className="muted">(optional)</span><input type="file" name="receipt" accept="image/png,image/jpeg,image/webp,application/pdf"/></label>
@@ -412,7 +426,7 @@ export function PaySheet({ trip, target, close, done, copy }: { trip: Trip; targ
     }}>
       {target.from !== actor && <p className="muted">Recording cash received from {person(trip, target.from)}.</p>}
       <label>Amount (₹)<input {...moneyField} min=".01" required value={amount} onChange={event => setAmount(event.target.value)}/></label>
-      {!opening && target.from === actor && <label>Payment method<select value={method} onChange={event => setMethod(event.target.value as 'upi' | 'cash')}><option value="upi">UPI</option><option value="cash">Cash</option></select></label>}
+      {!opening && target.from === actor && <label>Payment method<ChoiceField label="Payment method" options={paymentMethods} value={method} onValueChange={value => setMethod(value as 'upi' | 'cash')}/></label>}
       {!opening && target.from === actor && method === 'upi' && <div className="form-actions">
         {canOpen && <a className="button secondary small" href={upi}><ExternalLink size={15}/> Open UPI app</a>}
         {recipient?.upi && <button type="button" className="button secondary small" onClick={() => copy(recipient.upi!)}><Clipboard size={15}/> Copy UPI ID</button>}
@@ -433,9 +447,9 @@ export function ActivityForm({ trip, current, day, close, done, remove }: { trip
       done()
     }}>
       <label>Name<input required name="title" maxLength={80} defaultValue={current?.title}/></label>
-      <div className="form-grid"><label>Day<input type="number" min="1" max={days(trip)} required name="day" defaultValue={current?.day || day}/></label><label>Time<input type="time" name="time" required defaultValue={current?.time || '09:00'}/></label></div>
+      <div className="form-grid"><label>Day<input type="number" min="1" max={days(trip)} required name="day" defaultValue={current?.day || day}/></label><label>Time<TimeField label="Time" name="time" initialValue={current?.time || '09:00'}/></label></div>
       <label>Location<input name="location" maxLength={110} defaultValue={current?.location}/></label>
-      <div className="form-grid"><label>Type<select name="kind" defaultValue={current?.kind}><option>Activity</option><option>Hotel</option><option>Transport</option></select></label>
+      <div className="form-grid"><label>Type<ChoiceField label="Type" name="kind" options={['Activity', 'Hotel', 'Transport']} defaultValue={current?.kind || 'Activity'}/></label>
       <label>Estimated cost (₹)<input {...moneyField} name="cost" defaultValue={current ? current.cost / 100 : ''}/></label></div>
       <label>Details<textarea name="details" rows={2} maxLength={500} defaultValue={current?.details}/></label>
     </Form>

@@ -40,6 +40,10 @@ export const toCents = (value: FormDataEntryValue | string | number | null) => {
 export const today = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10)
 export const dateText = (value: string, options: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short' }) =>
   new Date(value + 'T12:00:00').toLocaleDateString('en-IN', options)
+export const timeText = (value: string) => {
+  const [hours, minutes] = value.split(':').map(Number)
+  return (hours % 12 || 12) + ':' + String(minutes).padStart(2, '0') + (hours >= 12 ? ' PM' : ' AM')
+}
 export const days = (trip: Trip) => Math.max(1, Math.round((Date.parse(trip.end) - Date.parse(trip.start)) / 86400000) + 1)
 export function status(trip: Trip) {
   if (trip.completed || trip.end < today()) return 'Completed'

@@ -1,11 +1,12 @@
 import { lazy, Suspense, useMemo, useState } from 'react'
 import { ArrowDownLeft, ArrowRight, ArrowUpRight, Banknote, CalendarDays, Check, ChevronRight, CircleCheck, Cloud, CloudOff, Copy, Crown, Download, ExternalLink, FileSpreadsheet, FileText, Link2, MapPin, Moon, Plus, QrCode, Search, Settings, Smartphone, Sun, Upload, UserRound, UsersRound, Wallet } from 'lucide-react'
-import { asset, categories, dateText, days, inr, person, status, tripDays, type Activity, type Expense, type Payment, type Person, type Trip } from './model'
+import { asset, categories, dateText, days, inr, person, status, timeText, tripDays, type Activity, type Expense, type Payment, type Person, type Trip } from './model'
 import { ledger, paymentLimit } from './finance'
 import { Avatar, Budget, Empty, ExpenseRows, Progress, SectionHead, StatStrip, TripHero, categoryIcons, colors } from './ui'
 import { useStore } from './store'
 import { GroupBalanceNotice, mapsUrl, PaymentQr, type PaymentTarget } from './forms'
 import { qrPhotoUrl } from './qr-photo'
+import { ChoiceField } from './fields'
 
 const CategoryChart = lazy(() => import('./category-chart'))
 
@@ -109,7 +110,7 @@ export function ExpenseScreen({ trip, open, add }: { trip: Trip; open: (expense:
   return <>
     <div className="dashboard-top"><TripHero trip={trip} variant="compact"/><Budget trip={trip} variant="detail"/></div>
     <details className="expense-filters"><summary>Filter expenses</summary><div className="list-toolbar"><label className="search"><Search size={18}/><input aria-label="Search expenses" value={query} onChange={event => setQuery(event.target.value)} placeholder="Search expenses"/></label>
-    <select className="filter-select" aria-label="Expense category" value={category} onChange={event => setCategory(event.target.value)}><option>All categories</option>{categories.map(item => <option key={item}>{item}</option>)}</select></div></details>
+    <ChoiceField label="Expense category" compact options={['All categories', ...categories]} value={category} onValueChange={setCategory}/></div></details>
     <SectionHead title="Recent Expenses"/>
     {entries.length ? <div className="panel"><ExpenseRows expenses={entries} trip={trip} onClick={open}/></div> :
       <Empty image={trip.expenses.length ? undefined : asset('expense-journal', 'webp')} title={trip.expenses.length ? 'No matching expenses' : 'No expenses yet'} description={trip.expenses.length ? 'Change the category or search term.' : 'Add an expense to see it here.'}/>}
@@ -180,18 +181,19 @@ export function Members({ trip, actor, profile, add, share, openReply, tripNotic
   </>
 }
 
-const timeLabel = (value: string) => {
-  const [hours, minutes] = value.split(':').map(Number)
-  return (hours % 12 || 12) + ':' + String(minutes).padStart(2, '0') + (hours >= 12 ? ' PM' : ' AM')
-}
 export function Plan({ trip, day, setDay, edit, toggle }: { trip: Trip; day: number; setDay: (day: number) => void; edit: (item?: Activity) => void; toggle: (item: Activity) => void }) {
+  const tripLength = days(trip)
   const items = trip.plan.filter(item => item.day === day).sort((a, b) => a.time.localeCompare(b.time))
   return <>
-    <div className="list-toolbar">{days(trip) < 9 ? <div className="segments days">{Array.from({ length: days(trip) }, (_, i) => i + 1).map(item => <button className={item === day ? 'selected' : ''} aria-pressed={item === day} key={item} onClick={() => setDay(item)}>Day {item}</button>)}</div> :
-    <select className="filter-select" aria-label="Itinerary day" value={day} onChange={event => setDay(Number(event.target.value))}>{Array.from({ length: days(trip) }, (_, i) => i + 1).map(item => <option key={item} value={item}>Day {item}</option>)}</select>}
-    <button className="button secondary small" onClick={() => edit()} aria-label="Add itinerary item"><Plus size={17}/> Add item</button></div>
+    <div className={'list-toolbar itinerary-toolbar' + (tripLength < 9 ? ' itinerary-toolbar--days' : '')}>
+      {tripLength < 9 ? <div className="segments days">
+        {Array.from({ length: tripLength }, (_, i) => i + 1).map(item => <button className={item === day ? 'selected' : ''} aria-pressed={item === day} key={item} onClick={() => setDay(item)}>Day {item}</button>)}
+      </div> : <ChoiceField label="Itinerary day" compact value={String(day)} onValueChange={value => setDay(Number(value))}
+        options={Array.from({ length: tripLength }, (_, i) => ({ value: String(i + 1), label: 'Day ' + (i + 1) }))}/>}
+      <button className="button secondary small" onClick={() => edit()} aria-label="Add itinerary item"><Plus size={17}/> Add item</button>
+    </div>
     {items.length ? <div className="timeline">{items.map(item => <article className="timeline-item panel" key={item.id}>
-      <div className="timeline-main"><small><span className="timeline-dot"/>{timeLabel(item.time)}</small><h2><button onClick={() => edit(item)}>{item.title}</button></h2>{item.details && <p>{item.details}</p>}
+      <div className="timeline-main"><small><span className="timeline-dot"/>{timeText(item.time)}</small><h2><button onClick={() => edit(item)}>{item.title}</button></h2>{item.details && <p>{item.details}</p>}
       <div className="timeline-actions">{item.location && <a href={mapsUrl(item.location)} aria-label={'Open ' + item.location + ' in Maps'} target="_blank" rel="noreferrer"><MapPin size={15}/> Map</a>}<button className="text-button" onClick={() => toggle(item)}>{item.done ? <CircleCheck size={16}/> : <Check size={16}/>} {item.done ? 'Completed' : 'Mark complete'}</button></div></div>
       {item.image && <img src={asset(item.image)} alt=""/>}
     </article>)}</div> : <Empty image={asset('journey-notebook', 'webp')} title="Nothing planned for this day" description="Add a stop, hotel or transport detail."/>}
