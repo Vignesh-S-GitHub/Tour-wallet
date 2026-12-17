@@ -19,7 +19,7 @@ export type Trip = {
   id: string; name: string; destination: string; start: string; end: string; budget: number; emergency: number
   contribution: number; owner: string; members: Person[]; completed: boolean; image: string
   expenses: Expense[]; payments: Payment[]; plan: Activity[]
-  shareKey?: string; liveRoster?: LiveRoster; example?: boolean
+  shareKey?: string; liveRoster?: LiveRoster; sharedSequence?: number; example?: boolean
 }
 export const asset = (name: string, format = 'png') => import.meta.env.BASE_URL + 'art/' + name + '.' + format
 export const uid = () => crypto.randomUUID()

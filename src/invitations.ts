@@ -57,9 +57,11 @@ function invitedTrip(data: unknown): Trip {
     const amount = integer(item.amount, 1)
     const entries = Object.entries(record(item.shares)).map(([id, share]) => [memberId(id), integer(share)] as const)
     if (entries.reduce((sum, [, share]) => sum + share, 0) !== amount) return invalid()
+    const weights = item.weights === undefined ? undefined : Object.fromEntries(
+      Object.entries(record(item.weights)).map(([id, share]) => [memberId(id), integer(share)]))
     return { id: identifier(item.id), title: text(item.title, 80), category: option(item.category, categories), amount,
       payer: memberId(item.payer), kind: option(item.kind, ['shared', 'fund']), date: date(item.date),
-      method: option(item.method, ['equal', 'selected', 'custom', 'percentage']), shares: Object.fromEntries(entries), notes: '' }
+      method: option(item.method, ['equal', 'selected', 'custom', 'percentage']), shares: Object.fromEntries(entries), weights, notes: '' }
   })
   const payments = list(trip.payments, 5000).map((entry): Payment => {
     const item = record(entry)

@@ -14,3 +14,18 @@ CREATE TABLE IF NOT EXISTS payment_profiles (
   body TEXT NOT NULL,
   PRIMARY KEY (room_id, member_id)
 );
+
+CREATE TABLE IF NOT EXISTS shared_trip_bases (
+  room_id TEXT PRIMARY KEY REFERENCES rooms(id) ON DELETE CASCADE,
+  snapshot TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS shared_trip_edits (
+  room_id TEXT NOT NULL REFERENCES shared_trip_bases(room_id) ON DELETE CASCADE,
+  sequence INTEGER NOT NULL,
+  operation TEXT NOT NULL,
+  actor TEXT NOT NULL,
+  body TEXT NOT NULL,
+  PRIMARY KEY (room_id, sequence),
+  UNIQUE (room_id, operation)
+);

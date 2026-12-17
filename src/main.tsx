@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { motion, MotionConfig } from 'framer-motion'
-import { ArrowDownLeft, ArrowLeft, ArrowRight, BriefcaseBusiness, CalendarDays, ChartNoAxesColumnIncreasing, Check, ChevronDown, CirclePlus, ClipboardList, Cloud, CloudOff, Compass, House, Link2, Map, Plus, ReceiptText, Settings, Trash2, UserRound, UsersRound, Wallet } from 'lucide-react'
+import { ArrowDownLeft, ArrowLeft, ArrowRight, Banknote, BriefcaseBusiness, CalendarDays, ChartNoAxesColumnIncreasing, Check, ChevronDown, CirclePlus, ClipboardList, Cloud, CloudOff, Compass, House, Link2, Map, Plus, ReceiptText, Settings, Trash2, UserRound, UsersRound, Wallet } from 'lucide-react'
 import '@fontsource-variable/plus-jakarta-sans'
 import { registerSW } from 'virtual:pwa-register'
 import { asset, inr, person, type Activity, type Expense, type Payment } from './model'
@@ -10,6 +10,7 @@ import { Avatar, Brand, Budget, Sheet, TripHero } from './ui'
 import { Balances, BudgetScreen, ExpenseScreen, Home, Members, Plan, SettingsView, Trips } from './screens'
 import { AccountForm, ActivityForm, AttachmentButton, ExpenseForm, LocalMemberForm, JoinForm, PaySheet, PaymentProfile, ShareTripSheet, SplitForm, TripForm, type Draft, type PaymentTarget } from './forms'
 import { csv, download, pdf } from './exports'
+import { openTripEvents } from './live-roster'
 import { exampleTrip } from './example'
 import { exchangeLink, invitationToken, liveInvitationLink, type Exchange } from './invitations'
 import './styles.css'
@@ -50,6 +51,7 @@ function App() {
   const [day, setDay] = useState(1)
   const [flash, setFlash] = useState('')
   const [rosterUnavailable, setRosterUnavailable] = useState(false)
+  const [liveConnected, setLiveConnected] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const [loadingExample, setLoadingExample] = useState(false)
   const [installPrompt, setInstallPrompt] = useState<InstallPrompt>()
@@ -57,6 +59,7 @@ function App() {
   const restoreInput = useRef<HTMLInputElement>(null)
   const flashTimer = useRef<number>(0)
   const trip = trips.find(item => item.id === profile.active) || trips[0]
+  const selectedExpense = modal?.type === 'expense' ? trip?.expenses.find(item => item.id === modal.item.id) : undefined
   const tripId = trip?.id
   const rosterCode = trip?.liveRoster?.published ? trip.liveRoster.code : ''
   const notify = (message: string) => {
@@ -80,26 +83,68 @@ function App() {
   useEffect(() => { setDay(1); setEditing(undefined); setDraft(undefined) }, [trip?.id])
   useEffect(() => {
     setRosterUnavailable(false)
+    setLiveConnected(false)
     if (!tripId || !rosterCode || !online) return
     let active = true
+    let socket: WebSocket | undefined
+    let connecting = false
     let pending = false
-    const updateMembers = () => {
-      if (pending || document.hidden) return
+    let needsUpdate = false
+    let lastRead = 0
+    const pull = () => {
+      if (!active || document.hidden) return
+      if (pending) { needsUpdate = true; return }
       pending = true
+      lastRead = Date.now()
       void syncTripMembers(profile.id, tripId, rosterCode)
         .then(() => { if (active) setRosterUnavailable(false) })
         .catch(() => { if (active) setRosterUnavailable(true) })
-        .finally(() => { pending = false })
+        .finally(() => {
+          pending = false
+          if (needsUpdate) { needsUpdate = false; pull() }
+        })
     }
-    updateMembers()
-    const interval = window.setInterval(updateMembers, route === 'members' ? 6000 : 15000)
-    document.addEventListener('visibilitychange', updateMembers)
+    const connect = () => {
+      if (!active || document.hidden || connecting || socket) return
+      connecting = true
+      void openTripEvents(rosterCode).then(connection => {
+        if (!active) { connection.close(); return }
+        socket = connection
+        const timeout = window.setTimeout(() => {
+          if (connection.readyState === WebSocket.CONNECTING) connection.close()
+        }, 8000)
+        connection.onopen = () => {
+          window.clearTimeout(timeout)
+          if (!active) return
+          setLiveConnected(true)
+          pull()
+        }
+        connection.onmessage = pull
+        connection.onclose = () => {
+          window.clearTimeout(timeout)
+          if (socket === connection) socket = undefined
+          if (active) setLiveConnected(false)
+        }
+        connection.onerror = () => connection.close()
+      }).catch(() => {}).finally(() => { connecting = false })
+    }
+    const resume = () => { pull(); connect() }
+    resume()
+    const interval = window.setInterval(() => {
+      if (document.hidden) return
+      if (Date.now() - lastRead >= (socket?.readyState === WebSocket.OPEN ? 30_000 : 4000)) pull()
+      connect()
+    }, 4000)
+    document.addEventListener('visibilitychange', resume)
+    window.addEventListener('focus', resume)
     return () => {
       active = false
+      socket?.close()
       window.clearInterval(interval)
-      document.removeEventListener('visibilitychange', updateMembers)
+      document.removeEventListener('visibilitychange', resume)
+      window.removeEventListener('focus', resume)
     }
-  }, [profile.id, tripId, rosterCode, online, route])
+  }, [profile.id, tripId, rosterCode, online])
   useEffect(() => { document.title = route === 'home' ? 'TourWallet — Plan Together. Spend Smarter.' : (pageTitles[route] || 'Welcome') + ' · TourWallet' }, [route])
 
   if (!ready) return <div className="onboarding splash">
@@ -110,6 +155,10 @@ function App() {
   const actorMember = trip?.members.find(item => item.id === actor)
   const organizer = actor === trip?.owner
   const displayName = actorMember?.name || profile.name
+  const liveStatus = trip?.liveRoster?.closed ? 'Shared trip closed' : rosterCode ?
+    !online ? 'Offline · saved trip' : rosterUnavailable ? 'Connection unavailable · saved trip' :
+    trip?.sharedSequence === undefined ? 'Waiting for organizer to enable sharing' :
+    liveConnected ? 'Live trip sync' : 'Checking for updates' : undefined
   const showWelcome = route === 'welcome' || (!hash && !trip && !account && !localStorage.getItem('tourwallet-welcomed'))
   const view = pageTitles[route] ? route : 'home'
   const title = view === 'create' && organizer && query.has('edit') ? 'Edit Trip' : view === 'expense' && editing ? 'Edit Expense' : pageTitles[view]
@@ -141,7 +190,7 @@ function App() {
       return
     }
     let code = rosterCode
-    if (online) {
+    if (online && !code) {
       try { code = await publishTrip(id, data) }
       catch (cause) { notify((cause as Error).message) }
     }
@@ -249,7 +298,9 @@ function App() {
           <div className="overview-links">{[
             { id: 'expenses', name: 'Expenses', icon: ReceiptText }, { id: 'plan', name: 'Itinerary', icon: CalendarDays },
             { id: 'members', name: 'Members', icon: UsersRound }, { id: 'balances', name: 'Settlements', icon: Wallet },
-          ].map(({ id, name, icon: Icon }) => <button className="panel" key={id} onClick={() => go(id)}><span className="tile-icon mint"><Icon size={19}/></span>{name}<ArrowRight size={16}/></button>)}</div>
+            { id: 'budget', name: 'Advances', icon: Banknote }, { id: 'expense', name: 'Add Expense', icon: CirclePlus },
+          ].map(({ id, name, icon: Icon }) => <button className="panel" key={id} onClick={id === 'expense' ? addExpense : () => go(id)}><span className="tile-icon mint"><Icon size={19}/></span><span>{name}</span></button>)}</div>
+          {liveStatus && <p className="trip-sync-status" role="status">{liveConnected && !rosterUnavailable ? <Cloud size={15}/> : <CloudOff size={15}/>} {liveStatus}</p>}
           <div className="form-actions below">
             {organizer && !trip.completed && <button className="button secondary" onClick={() => setModal({ type: 'confirm', title: 'Complete this trip?', description: 'The trip will move to Completed. Your expenses and balances stay available.',
               action: () => commit(trip, { type: 'trip', value: { name: trip.name, destination: trip.destination, start: trip.start, end: trip.end, budget: trip.budget, emergency: trip.emergency, contribution: trip.contribution, image: trip.image, completed: true } }) })}><Check size={17}/> Complete trip</button>}
@@ -266,7 +317,7 @@ function App() {
         {view === 'expense' && <ExpenseForm trip={trip} existing={editing} initial={draft} next={value => { setDraft(value); go('split') }} saved={savedExpense}/>}
         {view === 'split' && (draft ? <SplitForm trip={trip} draft={draft} setDraft={setDraft} saved={savedExpense}/> : <div className="panel simple"><p>Enter an expense to choose how to split it.</p><button className="button primary" onClick={addExpense}>Add expense</button></div>)}
         {view === 'balances' && <Balances trip={trip} actor={actor} open={openPay} review={review}/>}
-        {view === 'members' && <Members trip={trip} actor={actor} profile={() => setModal({ type: 'profile' })} add={() => setModal({ type: 'local-member' })} share={() => openShare(trip.id)} openReply={() => go('join')} liveStatus={rosterCode ? !online ? 'Offline · last saved list' : rosterUnavailable ? 'Connection unavailable · last saved list' : 'Shared member list' : undefined}/>}
+        {view === 'members' && <Members trip={trip} actor={actor} profile={() => setModal({ type: 'profile' })} add={() => setModal({ type: 'local-member' })} share={() => openShare(trip.id)} openReply={() => go('join')} liveStatus={liveStatus}/>}
         {view === 'plan' && <Plan trip={trip} day={Math.min(day, Math.max(1, Math.ceil((Date.parse(trip.end) - Date.parse(trip.start)) / 86400000) + 1))} setDay={setDay} edit={openActivity}
           toggle={item => void run(() => commit(trip, { type: 'activity', value: { ...item, done: !item.done } }), item.done ? 'Activity reopened.' : 'Activity completed.')}/>}
         </>}
@@ -303,14 +354,14 @@ function App() {
     {modal?.type === 'local-member' && <LocalMemberForm trip={trip} close={close} done={() => { close(); notify('Traveler added.') }}/> }
     {modal?.type === 'activity' && <ActivityForm trip={trip} current={modal.item} day={day} close={close} done={() => { close(); notify('Itinerary saved.') }}
       remove={() => { const item = modal.item; if (item) setModal({ type: 'confirm', title: 'Delete itinerary item?', description: item.title, action: () => commit(trip, { type: 'delete_activity', value: item.id }) }) }}/>}
-    {modal?.type === 'expense' && <Sheet title={modal.item.title} description={modal.item.category + ' · ' + modal.item.date} close={close}>
-      <div className="pay-amount"><span>Total expense</span><strong>{inr(modal.item.amount)}</strong></div>
-      <p className="muted">{modal.item.kind === 'fund' ? 'Paid from group funds' : 'Paid by ' + person(trip, modal.item.payer)}{modal.item.kind === 'personal' ? ' · Personal expense' : ''}</p>
-      {modal.item.notes && <p>{modal.item.notes}</p>}
-      <div className="split-rows">{Object.entries(modal.item.shares).map(([id, amount]) => <div className="split-row" key={id}><Avatar member={trip.members.find(item => item.id === id)}/><b>{person(trip, id)}</b><b>{inr(amount)}</b></div>)}</div>
-      {modal.item.receipt && <AttachmentButton file={modal.item.receipt}/>}
-      {(organizer || modal.item.payer === actor) && <div className="form-actions"><button className="button primary" onClick={() => { setEditing(modal.item); setDraft(undefined); close(); go('expense') }}>Edit expense</button>
-      <button className="button danger" onClick={() => { const item = modal.item; setModal({ type: 'confirm', title: 'Delete expense?', description: item.title + ' will be removed from the trip.', action: () => commit(trip, { type: 'delete_expense', value: item.id }) }) }}>Delete</button></div>}
+    {selectedExpense && <Sheet title={selectedExpense.title} description={selectedExpense.category + ' · ' + selectedExpense.date} close={close}>
+      <div className="pay-amount"><span>Total expense</span><strong>{inr(selectedExpense.amount)}</strong></div>
+      <p className="muted">{selectedExpense.kind === 'fund' ? 'Paid from group funds' : 'Paid by ' + person(trip, selectedExpense.payer)}{selectedExpense.kind === 'personal' ? ' · Personal expense' : ''}</p>
+      {selectedExpense.notes && <p>{selectedExpense.notes}</p>}
+      <div className="split-rows">{Object.entries(selectedExpense.shares).map(([id, amount]) => <div className="split-row" key={id}><Avatar member={trip.members.find(item => item.id === id)}/><b>{person(trip, id)}</b><b>{inr(amount)}</b></div>)}</div>
+      {selectedExpense.receipt && <AttachmentButton file={selectedExpense.receipt}/>}
+      {(organizer || selectedExpense.payer === actor) && <div className="form-actions"><button className="button primary" onClick={() => { setEditing(selectedExpense); setDraft(undefined); close(); go('expense') }}>Edit expense</button>
+      <button className="button danger" onClick={() => { const item = selectedExpense; setModal({ type: 'confirm', title: 'Delete expense?', description: item.title + ' will be removed from the trip.', action: () => commit(trip, { type: 'delete_expense', value: item.id }) }) }}>Delete</button></div>}
     </Sheet>}
     </>}
     {modal?.type === 'confirm' && <Sheet title={modal.title} description={modal.description} close={close}>

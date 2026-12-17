@@ -21,7 +21,7 @@ export function TripHero({ trip, onOpen, variant = 'standard' }: { trip: Trip; o
       <div>
         {variant !== 'compact' && (trip.example || state === 'Ongoing') && <span className="hero-active"><Plane size={13}/>{trip.example ? 'Sample trip' : 'Active trip'}</span>}
         <h2>{trip.name}</h2>
-        <div className="hero-meta"><span><UsersRound size={16}/>{trip.members.length} members</span><span><CalendarDays size={15}/>{tripDays(trip)}</span><span className="hero-location"><MapPin size={14}/>{trip.destination}</span></div>
+        <div className="hero-meta"><span><UsersRound size={16}/>{trip.members.length} {trip.members.length === 1 ? 'member' : 'members'}</span><span><CalendarDays size={15}/>{tripDays(trip)}</span><span className="hero-location"><MapPin size={14}/>{trip.destination}</span></div>
       </div>
       {onOpen && <button type="button" className="hero-button" onClick={onOpen} aria-label="Open trip overview"><ArrowRight size={19}/></button>}
       <span className="hero-status">{state}</span>

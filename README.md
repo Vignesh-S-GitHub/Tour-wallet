@@ -13,10 +13,11 @@ TourWallet is a mobile-first PWA for trip budgeting, expense splitting, advances
 ## Cross-device group invitations
 
 1. In an organizer’s trip, open **Members & Invitations → Share trip invitation** and send the short link or trip code privately to your travelers.
-2. Each traveler opens the link or enters the code in **Join Trip** and joins from their account or guest workspace. They immediately join the shared member list. Other devices refresh the list automatically while the trip is open.
-3. Travelers who joined using an older invitation can open the new link once to connect their existing trip copy to the shared list.
+2. Each traveler can join from a username account or guest workspace. A short invite connects the whole trip across devices. Members who open the trip online see the same trip details, names, shared expenses, splits, advances, payment status, and itinerary edits.
+3. For existing short-link trips, the organizer opens the trip once to activate full sync. Travelers with an offline invitation can open the short link to connect their local copy. Older device memberships without a write credential can read the live trip and can use a new workspace to join with editing access. If a traveler has earlier local entries that differ from the shared trip, TourWallet keeps a separate local copy in My Trips.
+4. Online changes are pushed to open devices. The app checks for missed changes after reconnecting or returning to the foreground. Existing shared trips can be read offline. Shared edits require a connection. Trips created for offline use remain editable on the device.
 
-Cloudflare Workers and D1 store the encrypted invitation snapshot, roster and shared payment profiles. The invitation includes the itinerary, members, shared expenses, payment records and organizer UPI ID if set. Accounts, passwords, personal expenses, receipts and expense notes stay on the device. Trip edits such as expenses and itinerary changes are saved in the individual copy. Deleting the organizer’s trip online closes its invitation and removes the shared payment profiles.
+Cloudflare Workers and D1 store the encrypted baseline, roster, changes and shared payment profiles. A Durable Object signals open browsers when there is a change. Each group edit is saved in order and checked against its authenticated traveler. Passwords, personal expenses, receipts and expense notes stay on the device. Deleting the organizer’s trip online closes the invitation and clears the shared records and QR photos from the service. Travelers keep their saved copies.
 
 For offline sharing, use **Download file**. Travelers can then send a join reply, which the organizer can accept from **Members & Invitations**.
 
@@ -32,7 +33,7 @@ npm run dev
 
 Run `npm run build` and `npm run preview` to check the production PWA. Open it once online before testing offline reload or using the browser’s install option. The GitHub Actions workflow builds and publishes the static app on pushes to `main` when GitHub Pages uses GitHub Actions as its publishing source.
 
-The roster API runs from `worker/roster.mjs` with the D1 schema in `worker/schema.sql`. Bind the database as `DB`, set `APP_ORIGIN` to the exact Pages origin, and configure a write rate-limit binding named `WRITE_LIMIT`. To use a different Worker, set `VITE_ROSTER_API` to its base URL when building the frontend.
+The roster API runs from `worker/roster.mjs` with the D1 schema in `worker/schema.sql`. Bind the database as `DB`, set `APP_ORIGIN` to the exact Pages origin, and configure a write rate-limit binding named `WRITE_LIMIT`. Bind the SQLite Durable Object class `TripEvents` as `TRIP_EVENTS`. To use a different Worker, set `VITE_ROSTER_API` to its base URL when building the frontend.
 
 ## Money and exports
 

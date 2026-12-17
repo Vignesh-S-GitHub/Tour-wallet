@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import { ArrowRight, Banknote, Check, Clipboard, Download, ExternalLink, ImageUp, Link2, QrCode, Save, Trash2, UsersRound } from 'lucide-react'
 import { asset, categories, days, inr, person, today, toCents, uid, type Activity, type Attachment, type Expense, type Person, type Split, type Trip } from './model'
 import { ledger, paymentLimit, splitAmount } from './finance'
-import { acceptTraveler, attachmentUrl, commit, createTrip, joinTrip, readAttachment, setProfile, useAccount, useStore } from './store'
+import { acceptTraveler, attachmentUrl, commit, createTrip, joinTrip, latestInvitation, readAttachment, setProfile, useAccount, useStore } from './store'
 import { Avatar, Sheet } from './ui'
 import { download } from './exports'
 import { qrDownloadName, qrPhotoUrl, readQrPhoto } from './qr-photo'
@@ -94,7 +94,7 @@ export function JoinForm({ token, done, account }: { token: string; done: (id: s
   const [mode, setMode] = useState<'link' | 'file'>('link')
   useEffect(() => {
     let active = true
-    if (token) void exchangeFromToken(token).then(data => { if (active) setExchange(data) })
+    if (token) void exchangeFromToken(token).then(latestInvitation).then(data => { if (active) setExchange(data) })
       .catch(error => { if (active) setLoadError(error.message) })
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
@@ -110,7 +110,7 @@ export function JoinForm({ token, done, account }: { token: string; done: (id: s
         <button className={mode === 'file' ? 'selected' : ''} aria-pressed={mode === 'file'} onClick={() => setMode('file')}><Download size={16}/> Invite file</button>
       </div>
       <Form key={mode} label="Open invitation" icon={<ArrowRight size={17}/>} submit={async fields => {
-        if (mode === 'link') setExchange(await exchangeFromToken(tokenFromLink(formValue(fields, 'link'))))
+        if (mode === 'link') setExchange(await latestInvitation(await exchangeFromToken(tokenFromLink(formValue(fields, 'link')))))
         else {
           const file = fields.get('invitation')
           if (!(file instanceof File) || !file.size) throw new Error('Choose the TourWallet invitation file.')
@@ -130,12 +130,12 @@ export function JoinForm({ token, done, account }: { token: string; done: (id: s
       if (!name) throw new Error('Enter the name you want to use on this trip.')
       const id = await joinTrip(exchange, name)
       await setProfile({ active: id, name })
-      done(id, exchange.liveCode ? 'You joined the shared member list.' : 'Trip joined. Send your join reply from Members & Invitations.')
+      done(id, exchange.liveCode ? 'You joined the shared trip.' : 'Trip joined. Send your join reply from Members & Invitations.')
     }}>
       {exchange.kind === 'invite' ? <>
         <div className="invite-preview notice"><Link2 size={20}/><div><b>{exchange.trip.name}</b><p>{exchange.trip.destination} · {person(exchange.trip, exchange.trip.owner)} invited you.</p></div></div>
         <label>Your name<input name="name" required maxLength={50} defaultValue={profile.name === 'Guest' ? '' : profile.name} placeholder="Your name in the trip"/></label>
-        <p className="hint">{exchange.liveCode ? 'Joining adds you to the group’s shared member list.' :
+        <p className="hint">{exchange.liveCode ? 'Joining gives you access to the group’s shared trip.' :
           'This saves a trip copy in your ' + (signedIn ? 'account' : 'guest workspace') + '. Send your join reply to the organizer so they can add you to their copy.'}</p>
       </> : <p className="notice"><UsersRound size={20}/> Add {exchange.traveler.name} to this trip?</p>}
     </Form>}
@@ -146,7 +146,7 @@ export function JoinForm({ token, done, account }: { token: string; done: (id: s
 export function ShareTripSheet({ data, link, code, close, copy }: { data: Exchange; link: string; code?: string; close: () => void; copy: (value: string) => void }) {
   const invite = data.kind === 'invite'
   return <Sheet title={invite ? 'Share trip invitation' : 'Send join reply'} close={close} description={invite ?
-    (code ? 'Travelers join the shared member list as soon as they open the link and enter their name.' : 'Send this file to give travelers an offline copy of the trip.') :
+    (code ? 'Travelers join the shared trip when they open the link and enter their name.' : 'Send this file to give travelers an offline copy of the trip.') :
     'Send this to the organizer. They can open it and add you to their trip.'}>
     <div className="form">
       {code && <label>Trip code<input readOnly value={code} onFocus={event => event.currentTarget.select()}/></label>}
@@ -297,7 +297,7 @@ export function PaymentProfile({ trip, member, close, done }: { trip: Trip; memb
 }
 
 export function LocalMemberForm({ trip, close, done }: { trip: Trip; close: () => void; done: () => void }) {
-  return <Sheet title="Add Traveler" description="This traveler can be included in expenses and settlements on this device." close={close}>
+  return <Sheet title="Add Traveler" description={trip.liveRoster?.published ? "Everyone can include this traveler in expenses and settlements." : "Include this traveler in expenses and settlements."} close={close}>
     <Form label="Add traveler" submit={async data => {
       const name = formValue(data, 'name')
       if (!name) throw new Error('Enter the traveler’s name.')

@@ -11,7 +11,7 @@ const maxSnapshotBytes = 4_000_000
 type EncryptedMember = { id: string; body: string }
 export type PaymentRef = { id: string; version: string }
 type Room = { snapshot: string; members: EncryptedMember[]; payments?: PaymentRef[]; paymentAuthorized?: boolean }
-export type LiveRoster = { code: string; ownerToken?: string; memberToken?: string; published?: boolean }
+export type LiveRoster = { code: string; ownerToken?: string; memberToken?: string; published?: boolean; closed?: boolean }
 
 function base64(bytes: Uint8Array) {
   let value = ''
@@ -36,7 +36,7 @@ async function endpoint(code: string, path: string) {
   return service.replace(/\/$/, '') + '/v1/rooms/' + base64(new Uint8Array(hash)) + path
 }
 async function request<T>(code: string, path: string, method: string, body?: unknown, ownerToken?: string): Promise<T> {
-  if (!navigator.onLine) throw new Error('Go online to use the shared member list.')
+  if (!navigator.onLine) throw new Error('Go online to update the shared trip.')
   const headers = new Headers()
   if (body !== undefined) headers.set('Content-Type', 'application/json')
   if (ownerToken) headers.set('Authorization', 'Bearer ' + ownerToken)
@@ -103,12 +103,16 @@ async function inflate(bytes: Uint8Array<ArrayBuffer>) {
   }
 }
 
-export async function publishRoster(room: LiveRoster, snapshot: string, owner: string, members: Person[]) {
-  const key = await keyFor(room.code)
+async function encodeSnapshot(key: CryptoKey, snapshot: string) {
   const stream = new Blob([snapshot]).stream().pipeThrough(new CompressionStream('gzip'))
   const bytes = new Uint8Array(await new Response(stream).arrayBuffer())
   if (bytes.length > 970_000) throw new Error('This trip is too large for a short link. Share the invitation file instead.')
-  const body = { owner, snapshot: await encrypt(key, bytes, 'snapshot'), members: await Promise.all(members.map(member => encodeMember(key, member))) }
+  return encrypt(key, bytes, 'snapshot')
+}
+
+export async function publishRoster(room: LiveRoster, snapshot: string, owner: string, members: Person[]) {
+  const key = await keyFor(room.code)
+  const body = { owner, snapshot: await encodeSnapshot(key, snapshot), members: await Promise.all(members.map(member => encodeMember(key, member))) }
   const data = await request<Room>(room.code, '', 'PUT', body, room.ownerToken)
   return decodeMembers(key, data.members)
 }
@@ -118,9 +122,35 @@ export async function readInvitation(code: string) {
   const room = await request<Room>(code, '', 'GET')
   return { snapshot: await inflate(await decrypt(key, room.snapshot, 'snapshot')), members: await decodeMembers(key, room.members) }
 }
-export async function fetchRoster(code: string) {
-  const data = await request<Room>(code, '/members', 'GET')
-  return { members: await decodeMembers(await keyFor(code), data.members), payments: data.payments || [] }
+type EncryptedEdit = { sequence: number; operation: string; actor: string; body: string }
+
+export async function fetchTripChanges(code: string, after?: number) {
+  const key = await keyFor(code)
+  const data = await request<Room & { active: boolean; edits: EncryptedEdit[] }>(
+    code, '/sync?after=' + (after ?? 0) + (after === undefined ? '&bootstrap=1' : ''), 'GET')
+  const edits = await Promise.all(data.edits.map(async ({ sequence, actor, operation, body }) => {
+    let action: unknown
+    try {
+      action = JSON.parse(decoder.decode(await decrypt(key, body, 'edit:' + actor + ':' + operation)))
+    } catch { /* An invalid change must not block later ones. */ }
+    return { sequence, actor, action, operation }
+  }))
+  return { active: data.active, members: await decodeMembers(key, data.members), payments: data.payments || [],
+    snapshot: data.snapshot && await inflate(await decrypt(key, data.snapshot, 'snapshot')), edits }
+}
+
+export async function startTripSync(room: LiveRoster, snapshot: string) {
+  const body = { snapshot: await encodeSnapshot(await keyFor(room.code), snapshot) }
+  await request(room.code, '/sync', 'PUT', body, room.ownerToken)
+}
+
+export async function publishTripChange(room: LiveRoster, actor: string, operation: string, after: number, action: unknown) {
+  const body = await encrypt(await keyFor(room.code), encoder.encode(JSON.stringify(action)), 'edit:' + actor + ':' + operation)
+  await request(room.code, '/sync', 'POST', { operation, after, body }, room.ownerToken || room.memberToken)
+}
+
+export async function openTripEvents(code: string) {
+  return new WebSocket((await endpoint(code, '/events')).replace(/^http/, 'ws'))
 }
 export async function joinLiveRoster(code: string, member: Person, memberToken?: string) {
   const key = await keyFor(code)

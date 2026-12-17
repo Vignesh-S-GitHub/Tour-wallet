@@ -147,13 +147,13 @@ export function Members({ trip, actor, profile, add, share, openReply, liveStatu
       <section><div className="panel rows">{trip.members.map(member => <div className="member-row" key={member.id}><Avatar member={member}/><span className="row-title"><b>{member.name}{member.id === actor && <small> · You</small>}</b></span><span className={'status-pill ' + (member.id === trip.owner ? 'confirmed' : 'neutral')}>{member.id === trip.owner && <Crown size={13}/>}{member.id === trip.owner ? 'Organizer' : 'Member'}</span></div>)}</div></section>
       <section><SectionHead title="Cross-device invitations"/>
         <div className="panel settings-card invite-settings">
-          {liveStatus && <SettingRow icon={<UsersRound size={20}/>} title={liveStatus} detail="New travelers appear here as they join online"/>}
+          {liveStatus && <SettingRow icon={<UsersRound size={20}/>} title={liveStatus}/>}
           {organizer ? <>
             {!trip.completed && <SettingRow icon={<Link2 size={21}/>} title="Share trip invitation" detail="Send a short link or trip code" onClick={share}/>}
             {!trip.completed && <SettingRow icon={<Upload size={20}/>} title="Open a join reply" detail="Add a traveler who sent you their reply" onClick={openReply}/>}
-            <SettingRow icon={<UsersRound size={20}/>} title="Add Traveler" detail="Include someone in splits on this device" onClick={add}/>
+            <SettingRow icon={<UsersRound size={20}/>} title="Add Traveler" detail="Include someone in trip splits" onClick={add}/>
           </> : trip.shareKey && !liveStatus && <>
-            <SettingRow icon={<Link2 size={20}/>} title="Connect to the shared list" detail="Open the organizer’s short invite or trip code" onClick={openReply}/>
+            <SettingRow icon={<Link2 size={20}/>} title="Connect to the shared trip" detail="Open the organizer’s short invite or trip code" onClick={openReply}/>
             <SettingRow icon={<Upload size={20}/>} title="Send join reply" detail="For a trip shared as an offline file" onClick={share}/>
           </>}
         </div>

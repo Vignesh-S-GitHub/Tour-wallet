@@ -119,6 +119,76 @@ async function joinRoom(db, id, request) {
   throw new ApiError(409, 'The roster changed. Please try joining again.')
 }
 
+function roomSocket(env, id) {
+  return env.TRIP_EVENTS?.get(env.TRIP_EVENTS.idFromName(id))
+}
+
+export class TripEvents {
+  constructor(state) {
+    this.state = state
+  }
+
+  async fetch(request) {
+    if (request.method === 'POST') {
+      for (const socket of this.state.getWebSockets()) {
+        try { socket.send('changed') } catch { socket.close() }
+      }
+      return new Response(null, { status: 204 })
+    }
+    const [client, server] = Object.values(new WebSocketPair())
+    this.state.acceptWebSocket(server)
+    return new Response(null, { status: 101, webSocket: client })
+  }
+
+  webSocketMessage(socket) { socket.close(1008, 'Updates are read-only.') }
+  webSocketClose(socket) { socket.close() }
+}
+
+async function publishBase(db, id, request) {
+  const room = await readRoom(db, id)
+  requireOwner(room, await credentialHash(request))
+  const { snapshot } = await jsonBody(request, maxRequest) || {}
+  if (typeof snapshot !== 'string' || snapshot.length > maxSnapshot || !base64.test(snapshot)) {
+    throw new ApiError(400, 'Invalid shared trip.')
+  }
+  await db.prepare(`INSERT OR IGNORE INTO shared_trip_bases (room_id, snapshot)
+    SELECT id, ? FROM rooms WHERE id = ? AND snapshot <> ''`).bind(snapshot, id).run()
+}
+
+async function readEdits(db, id, url) {
+  const after = Number(url.searchParams.get('after') || 0)
+  if (!Number.isSafeInteger(after) || after < 0) throw new ApiError(400, 'Invalid trip revision.')
+  const [room, base, edits, payments] = await db.batch([
+    db.prepare("SELECT roster FROM rooms WHERE id = ? AND snapshot <> ''").bind(id),
+    db.prepare(`SELECT ${url.searchParams.has('bootstrap') ? 'snapshot' : '1 AS ready'} FROM shared_trip_bases WHERE room_id = ?`).bind(id),
+    db.prepare('SELECT sequence, operation, actor, body FROM shared_trip_edits WHERE room_id = ? AND sequence > ? ORDER BY sequence LIMIT 50').bind(id, after),
+    db.prepare('SELECT member_id AS id, version FROM payment_profiles WHERE room_id = ?').bind(id),
+  ])
+  if (!room.results.length) throw new ApiError(404, 'This invitation has been closed or is unavailable.')
+  return { active: Boolean(base.results.length), snapshot: base.results[0]?.snapshot,
+    edits: edits.results, members: publicRoster(JSON.parse(room.results[0].roster)), payments: payments.results }
+}
+
+async function appendEdit(db, id, request) {
+  const hash = await credentialHash(request)
+  const room = await readRoom(db, id)
+  const actor = !hash ? null : room.owner_hash === hash ? room.owner_id
+    : JSON.parse(room.roster).find(member => member.credential_hash === hash)?.id
+  if (!actor) throw new ApiError(403, 'Join on this device before editing the shared trip.')
+  const { after, operation, body } = await jsonBody(request, 16_384) || {}
+  if (!Number.isSafeInteger(after) || after < 0 || typeof operation !== 'string' || !versionPattern.test(operation) ||
+      typeof body !== 'string' || body.length > 16_000 || !base64.test(body)) throw new ApiError(400, 'Invalid trip change.')
+  const saved = await db.prepare(`INSERT OR IGNORE INTO shared_trip_edits (room_id, sequence, operation, actor, body)
+    SELECT base.room_id, ?, ?, ?, ? FROM shared_trip_bases base
+    JOIN rooms ON rooms.id = base.room_id
+    WHERE base.room_id = ? AND rooms.snapshot <> ''
+      AND COALESCE((SELECT MAX(sequence) FROM shared_trip_edits WHERE room_id = base.room_id), 0) = ?`)
+    .bind(after + 1, operation, actor, body, id, after).run()
+  if (saved.meta.changes) return
+  const previous = await db.prepare('SELECT actor FROM shared_trip_edits WHERE room_id = ? AND operation = ?').bind(id, operation).first()
+  if (previous?.actor !== actor) throw new ApiError(409, 'The shared trip changed. Your device will try again.')
+}
+
 async function savePayment(db, id, member, request) {
   const hash = await credentialHash(request)
   const room = await readRoom(db, id)
@@ -142,7 +212,7 @@ async function savePayment(db, id, member, request) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const origin = request.headers.get('Origin')
     const headers = { 'Cache-Control': 'no-store', 'Vary': 'Origin', 'Referrer-Policy': 'no-referrer' }
     if (origin && origin !== env.APP_ORIGIN) return new Response(null, { status: 403, headers })
@@ -156,14 +226,30 @@ export default {
       } })
     }
     const send = (data, status = 200) => Response.json(data, { status, headers })
-    const [, version, collection, id, section, member, extra] = new URL(request.url).pathname.split('/')
+    const url = new URL(request.url)
+    const [, version, collection, id, section, member, extra] = url.pathname.split('/')
     if (version === 'v1' && collection === 'health' && !id && request.method === 'GET') return send({ ready: true })
     const payment = section === 'payments' && identifier.test(member || '')
     if (version !== 'v1' || collection !== 'rooms' || !roomPattern.test(id || '') || extra !== undefined ||
-      (!payment && (member !== undefined || (section !== undefined && section !== 'members')))) return send({ error: 'Not found.' }, 404)
+      (!payment && (member !== undefined || (section !== undefined && !['members', 'sync', 'events'].includes(section))))) return send({ error: 'Not found.' }, 404)
     try {
       const db = env.DB
+      const announce = data => {
+        const socket = roomSocket(env, id)
+        if (socket) ctx.waitUntil(socket.fetch('https://trip-events.internal/', { method: 'POST' }).catch(() => {}))
+        return send(data)
+      }
       if (request.method === 'GET') {
+        if (section === 'sync') return send(await readEdits(db, id, url))
+        if (section === 'events') {
+          if (origin !== env.APP_ORIGIN || request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
+            throw new ApiError(403, 'A TourWallet connection is required.')
+          }
+          await readRoom(db, id)
+          const socket = roomSocket(env, id)
+          if (!socket) throw new ApiError(503, 'Live updates are temporarily unavailable.')
+          return socket.fetch(request)
+        }
         if (payment) {
           const entry = await db.prepare(`SELECT p.body, p.version FROM payment_profiles p
             JOIN rooms r ON r.id = p.room_id WHERE p.room_id = ? AND p.member_id = ? AND r.snapshot <> ''`).bind(id, member).first()
@@ -175,18 +261,27 @@ export default {
           const payments = await db.prepare('SELECT member_id AS id, version FROM payment_profiles WHERE room_id = ?').bind(id).all()
           return send({ members: publicRoster(JSON.parse(room.roster)), payments: payments.results })
         }
-        const row = await db.prepare('SELECT snapshot, roster FROM rooms WHERE id = ?').bind(id).first()
+        const row = await db.prepare('SELECT COALESCE(b.snapshot, r.snapshot) AS snapshot, r.roster FROM rooms r LEFT JOIN shared_trip_bases b ON b.room_id = r.id WHERE r.id = ?').bind(id).first()
         if (!row?.snapshot) throw new ApiError(404, 'This invitation has been closed or is unavailable.')
         return send({ snapshot: row.snapshot, members: publicRoster(JSON.parse(row.roster)) })
       }
       if (env.WRITE_LIMIT) {
-        const key = request.headers.get('CF-Connecting-IP') || 'unknown'
+        const hash = section === 'sync' ? await credentialHash(request) : null
+        const key = hash || request.headers.get('CF-Connecting-IP') || 'unknown'
         const result = await env.WRITE_LIMIT.limit({ key })
         if (!result.success) throw new ApiError(429, 'Too many requests. Please try again in a minute.')
       }
-      if (request.method === 'PUT' && !section) return send({ members: await publishRoom(db, id, request) })
-      if (request.method === 'POST' && section === 'members') return send(await joinRoom(db, id, request))
-      if (request.method === 'PUT' && payment) return send(await savePayment(db, id, member, request))
+      if (request.method === 'PUT' && !section) return announce({ members: await publishRoom(db, id, request) })
+      if (request.method === 'POST' && section === 'members') return announce(await joinRoom(db, id, request))
+      if (request.method === 'PUT' && payment) return announce(await savePayment(db, id, member, request))
+      if (request.method === 'PUT' && section === 'sync') {
+        await publishBase(db, id, request)
+        return announce({ saved: true })
+      }
+      if (request.method === 'POST' && section === 'sync') {
+        await appendEdit(db, id, request)
+        return announce({ saved: true })
+      }
       if (request.method === 'DELETE' && !section) {
         const hash = await credentialHash(request)
         if (!hash) throw new ApiError(403, 'Only the organizer can change the invitation.')
@@ -196,10 +291,12 @@ export default {
           await db.batch([
             db.prepare('UPDATE rooms SET snapshot = ?, roster = ?, revision = revision + 1 WHERE id = ? AND owner_hash = ?')
               .bind('', '[]', id, hash),
+            db.prepare('DELETE FROM shared_trip_edits WHERE room_id = ?').bind(id),
+            db.prepare('DELETE FROM shared_trip_bases WHERE room_id = ?').bind(id),
             db.prepare('DELETE FROM payment_profiles WHERE room_id = ?').bind(id),
           ])
         }
-        return send({ closed: true })
+        return announce({ closed: true })
       }
       return send({ error: 'Method not allowed.' }, 405)
     } catch (error) {
