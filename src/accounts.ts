@@ -1,61 +1,20 @@
 import { accountRequest } from './live-roster'
 
-export type LegacyAccount = {
-  id: string; username: string; salt: Uint8Array<ArrayBuffer>; verifier: Uint8Array<ArrayBuffer>
-  recoveryHash?: string; sessionVersion?: string
-}
-
 const encoder = new TextEncoder()
-
-export function normalizeUsername(value: string) {
-  return value.trim().toLowerCase()
-}
-
-async function deriveVerifier(password: string, salt: LegacyAccount['salt']) {
-  const key = await crypto.subtle.importKey('raw', encoder.encode(password), 'PBKDF2', false, ['deriveBits'])
-  return new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: 600_000 }, key, 256))
-}
-
-export async function passwordCredentials(password: string) {
-  if (password.length < 10 || password.length > 128) throw new Error('Use a password between 10 and 128 characters.')
-  const salt = crypto.getRandomValues(new Uint8Array(16))
-  return { salt, verifier: await deriveVerifier(password, salt) }
-}
-
-export async function checkPassword(account: LegacyAccount, password: string) {
-  if (password.length > 128 || account.verifier?.length !== 32 || account.salt?.length !== 16) return false
-  const verifier = await deriveVerifier(password, account.salt)
-  let differences = 0
-  for (let i = 0; i < verifier.length; i++) differences |= verifier[i] ^ account.verifier[i]
-  return differences === 0
-}
-
-function hex(bytes: Uint8Array) {
-  return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
-}
-
-export async function recoveryDigest(accountId: string, value: string) {
-  if (value.length > 64) return undefined
-  const code = value.replace(/[\s-]/g, '').toLowerCase()
-  if (!/^[a-f0-9]{32}$/.test(code)) return undefined
-  return hex(new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode('TourWallet recovery:' + accountId + ':' + code))))
-}
-
-export async function issueRecoveryCode(accountId: string) {
-  const raw = hex(crypto.getRandomValues(new Uint8Array(16)))
-  return { code: raw.match(/.{4}/g)!.join('-').toUpperCase(), recoveryHash: (await recoveryDigest(accountId, raw))! }
-}
-
-export function accountSession(account: LegacyAccount) {
-  return account.sessionVersion ? account.id + ':' + account.sessionVersion : account.id
-}
-
-
-export type CloudIdentity = { id: string; username: string; displayName: string; roomSeed: string; hasRecovery: boolean }
-export type CloudSession = { account: CloudIdentity; token: string; expiresAt: number; recoveryCode?: string }
-export type MigrationProof = { room: string; credential: string; seed?: string }
-
 const sessionKey = 'tourwallet-cloud-session'
+const signupKey = 'tourwallet-pending-signup'
+const usernamePattern = /^[a-z0-9_-]{3,32}$/
+const commonPasswords = new Set(['password12345678', '123456789012345', '1234567890123456', 'qwertyuiopasdfgh', 'abcdefghijklmnop'])
+export const passwordHint = 'Use 15–128 characters. A few unrelated words work well.'
+export type CloudIdentity = { id: string; username: string; displayName: string }
+export type CloudSession = { account: CloudIdentity; token: string; expiresAt: number; recoveryCode?: string }
+
+export function checkedUsername(value: string) {
+  const username = value.trim().toLowerCase()
+  if (!usernamePattern.test(username)) throw new Error('Use 3–32 letters, numbers, underscores or hyphens for your username.')
+  return username
+}
+
 export function readCloudSession(): CloudSession | undefined {
   try {
     const value = JSON.parse(sessionStorage.getItem(sessionKey) || 'null') as CloudSession | null
@@ -64,26 +23,54 @@ export function readCloudSession(): CloudSession | undefined {
 }
 export function saveCloudSession(session?: CloudSession) {
   if (session) {
-    const { account, token, expiresAt } = session
-    sessionStorage.setItem(sessionKey, JSON.stringify({ account, token, expiresAt }))
+    const { id, username, displayName } = session.account
+    sessionStorage.setItem(sessionKey, JSON.stringify({ account: { id, username, displayName }, token: session.token, expiresAt: session.expiresAt }))
   } else sessionStorage.removeItem(sessionKey)
 }
 
 async function passwordProof(username: string, password: string, newPassword = false) {
-  if (password.length > 128 || (newPassword && password.length < 10)) {
-    throw new Error('Use a password between 10 and 128 characters.')
+  const length = Array.from(password).length
+  if (newPassword) {
+    if (length < 15 || length > 128) throw new Error(passwordHint)
+    const normalized = password.trim().toLowerCase()
+    if (!normalized || normalized === username || commonPasswords.has(normalized) || /^(.)\1+$/su.test(normalized)) {
+      throw new Error('Choose a less predictable password.')
+    }
+  } else if (!length || length > 128) {
+    throw new Error('Enter your password, up to 128 characters.')
   }
   const salt = encoder.encode('TourWallet online password v1:' + username)
-  return hex(await deriveVerifier(password, salt))
+  const key = await crypto.subtle.importKey('raw', encoder.encode(password), 'PBKDF2', false, ['deriveBits'])
+  const bytes = new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: 600_000 }, key, 256))
+  return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
+}
+
+function signupAttempt(username: string) {
+  const stored = sessionStorage.getItem(signupKey)?.split(':')
+  if (stored?.[0] === username && Number(stored[1]) > Date.now() && /^[A-Za-z0-9_-]{43}$/.test(stored[2] || '')) return stored[2]
+  const bytes = crypto.getRandomValues(new Uint8Array(32))
+  const key = btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '')
+  sessionStorage.setItem(signupKey, username + ':' + (Date.now() + 14 * 60_000) + ':' + key)
+  return key
 }
 
 export async function cloudSignIn(username: string, password: string) {
   return accountRequest<CloudSession>('login', 'POST', { username, proof: await passwordProof(username, password) })
 }
 
-export async function cloudRegister(username: string, password: string, displayName: string, migration?: MigrationProof) {
-  return accountRequest<CloudSession>('register', 'POST', { username, displayName, migration, proof: await passwordProof(username, password, true) })
+export async function cloudRegister(username: string, password: string, displayName: string) {
+  const proof = await passwordProof(username, password, true)
+  const payload = { username, displayName, signupKey: signupAttempt(username), proof }
+  const send = () => accountRequest<CloudSession>('register', 'POST', payload)
+  try { return await send() }
+  catch (error) {
+    const status = (error as { status?: number })?.status
+    if (!navigator.onLine || (status !== undefined && status < 500)) throw error
+    return send()
+  }
 }
+
+export function clearSignupAttempt() { sessionStorage.removeItem(signupKey) }
 
 export function cloudVerify(token: string) {
   return accountRequest<Pick<CloudSession, 'account' | 'expiresAt'>>('session', 'GET', undefined, token)
@@ -95,6 +82,10 @@ export function cloudSignOut(token: string) {
 
 export async function cloudRecovery(session: CloudSession, password: string) {
   return accountRequest<{ code: string }>('recovery', 'POST', { proof: await passwordProof(session.account.username, password) }, session.token)
+}
+
+export async function cloudDelete(session: CloudSession, password: string) {
+  return accountRequest<{ deleted: true }>('delete', 'POST', { confirm: true, proof: await passwordProof(session.account.username, password) }, session.token)
 }
 
 export async function cloudReset(username: string, code: string, password: string) {

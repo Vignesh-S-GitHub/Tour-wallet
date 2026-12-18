@@ -76,7 +76,7 @@ function requestIdentity(db, request) {
 }
 
 function registeredAccount(db, id) {
-  return db.prepare('SELECT id FROM auth_accounts WHERE id = ?').bind(id)
+  return db.prepare('SELECT id FROM auth_accounts WHERE id = ? UNION ALL SELECT id FROM retired_accounts WHERE id = ?').bind(id, id)
 }
 
 async function authorizedActor(db, room, identity) {
@@ -124,8 +124,8 @@ async function publishRoom(db, id, request, identity) {
     throw new ApiError(403, 'Only the organizer can change the invitation.')
   }
   const roster = JSON.stringify(members)
-  const created = await db.prepare('INSERT OR IGNORE INTO rooms (id, owner_id, owner_hash, snapshot, roster) VALUES (?, ?, ?, ?, ?)')
-    .bind(id, data.owner, identity.accountId ? '' : identity.legacyHash, data.snapshot, roster).run()
+  const created = await db.prepare('INSERT OR IGNORE INTO rooms (id, owner_id, owner_hash, snapshot, roster) SELECT ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM retired_accounts WHERE id = ?)')
+    .bind(id, data.owner, identity.accountId ? '' : identity.legacyHash, data.snapshot, roster, data.owner).run()
   if (created.meta.changes) return members
   for (let attempt = 0; attempt < 5; attempt++) {
     const room = await readRoom(db, id)
@@ -275,9 +275,10 @@ async function savePayment(db, id, member, request, identity) {
   if (existing?.version === data.version) return { version: data.version }
   const saved = await db.prepare(`INSERT INTO payment_profiles (room_id, member_id, version, body)
     SELECT id, ?, ?, ? FROM rooms WHERE id = ? AND snapshot <> ''
+      AND NOT EXISTS (SELECT 1 FROM retired_accounts WHERE id = ?)
     ON CONFLICT (room_id, member_id) DO UPDATE
       SET body = excluded.body, version = excluded.version WHERE payment_profiles.version = ?`)
-    .bind(member, data.version, data.body, id, data.previous).run()
+    .bind(member, data.version, data.body, id, member, data.previous).run()
   if (!saved.meta.changes) throw new ApiError(409, 'Payment details changed. Your device will try again.')
   return { version: data.version }
 }
@@ -315,7 +316,12 @@ export default {
       const db = env.DB
       if (accountAction) {
         if (origin !== env.APP_ORIGIN) throw new ApiError(403, 'Open TourWallet to manage your account.')
-        return await handleAccount(request, env, id, send, { ApiError, jsonBody, tokenHash, throttle })
+        return await handleAccount(request, env, id, send, { ApiError, jsonBody, tokenHash, throttle,
+          notifyRooms: rooms => {
+            const updates = rooms.map(id => roomSocket(env, id)?.fetch('https://trip-events.internal/', { method: 'POST' }))
+            if (updates.length) ctx.waitUntil(Promise.allSettled(updates))
+          },
+        })
       }
       if ((request.method !== 'GET' && !(request.method === 'POST' && section === 'sync')) || !section) {
         const bucket = request.method === 'GET' ? 'invite:' : 'write:'

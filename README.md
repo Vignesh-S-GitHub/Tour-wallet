@@ -8,7 +8,9 @@ TourWallet is a mobile-first PWA for trip budgeting, expense splitting, advances
 
 - Create an account with a display name, username and password, or continue as a guest. Your username and display name work across devices. Private trips, preferences and guest data stay in each browser. Export a JSON backup to move private trips.
 - Cloudflare D1 stores account records, protected password verifiers, recovery code digests and hashes of session tokens. Save the recovery code shown at signup. **Settings & Backup → Password recovery** generates a replacement after confirming your password. **Forgot password?** accepts a recovery code from any device, issues a replacement and revokes previous sign-in sessions.
-- To upgrade a browser-only account, sign in on the browser where it was created using your existing username and password. Existing private trips stay on that device.
+- New passwords use 15–128 characters, and the account form asks you to confirm what you typed.
+- From **Settings & Backup → Delete account**, confirm your password to erase your own online credentials and revoke sessions. This closes shared trips you organize, removes your shared payment profile and clears your account workspace on the current device. Other travelers keep the trip history they received.
+- All sign-ins use Cloudflare D1. Guest mode is available without creating an account.
 - Open **Trip Overview → Delete trip** to remove a trip and its records from your workspace. Keep a separate backup if you need to restore it later.
 
 ## Cross-device group invitations
@@ -34,7 +36,7 @@ npm run dev
 
 Run `npm run build` and `npm run preview` to check the production PWA. Open it once online before testing offline reload or using the browser’s install option. The GitHub Actions workflow builds and publishes the static app on pushes to `main` when GitHub Pages uses GitHub Actions as its publishing source.
 
-The roster and account API runs from `worker/roster.mjs` and imports `worker/accounts.mjs`. Apply `worker/schema.sql` followed by `worker/accounts.sql` to D1. Bind the database as `DB`, set `APP_ORIGIN` to the exact Pages origin, and configure the rate-limit binding `WRITE_LIMIT`. Set `AUTH_PEPPER` to a randomly generated secret of at least 32 bytes and preserve it across deployments. Bind the SQLite Durable Object class `TripEvents` as `TRIP_EVENTS`. To use a different Worker, set `VITE_ROSTER_API` to its base URL when building the frontend.
+The roster and account API runs from `worker/roster.mjs` and imports `worker/accounts.mjs`. Apply `worker/schema.sql`, `worker/accounts.sql`, and `worker/account-lifecycle.sql` to D1 in that order. Bind the database as `DB`, set `APP_ORIGIN` to the exact Pages origin, and configure the rate-limit binding `WRITE_LIMIT`. Set `AUTH_PEPPER` to a randomly generated secret of at least 32 bytes and preserve it across deployments. Bind the SQLite Durable Object class `TripEvents` as `TRIP_EVENTS`. To use a different Worker, set `VITE_ROSTER_API` to its base URL when building the frontend.
 
 ## Money and exports
 

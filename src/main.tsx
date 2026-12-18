@@ -8,7 +8,7 @@ import { asset, inr, person, type Activity, type Expense, type Payment } from '.
 import { useStore, backup, commit, deleteTrip, profileName, publishTrip, restore, setProfile, shareTrip, signOut, start, syncTripMembers, validateAccountSession, welcomeKey } from './store'
 import { Avatar, Brand, Budget, Sheet, TripHero } from './ui'
 import { Balances, BudgetScreen, ExpenseScreen, Home, Members, Plan, SettingsView, Trips } from './screens'
-import { AccountForm, ActivityForm, AttachmentButton, DisplayNameForm, ExpenseForm, LocalMemberForm, JoinForm, PaySheet, PaymentProfile, RecoveryCodeForm, ShareTripSheet, SplitForm, TripForm, type Draft, type PaymentTarget } from './forms'
+import { AccountForm, ActivityForm, AttachmentButton, DeleteAccountForm, DisplayNameForm, ExpenseForm, LocalMemberForm, JoinForm, PaySheet, PaymentProfile, RecoveryCodeForm, ShareTripSheet, SplitForm, TripForm, type Draft, type PaymentTarget } from './forms'
 import { csv, download, pdf } from './exports'
 import { hasRoomAccess, openTripEvents } from './live-roster'
 import { exchangeLink, invitationToken, liveInvitationLink, type Exchange } from './invitations'
@@ -33,6 +33,7 @@ type Modal =
   | { type: 'profile' }
   | { type: 'display-name' }
   | { type: 'recovery-code' }
+  | { type: 'delete-account' }
   | { type: 'local-member' }
   | { type: 'quick' }
   | { type: 'share'; data: Exchange; link: string; code?: string }
@@ -357,9 +358,10 @@ function App() {
         {view === 'settings' && <SettingsView theme={profile.theme} name={displayName} avatar={profileAvatar} editName={() => setModal({ type: 'display-name' })} setTheme={theme => void run(() => setProfile({ theme }))} open={() => go('welcome')}
           localBackup={() => void run(async () => download(new Blob([JSON.stringify(await backup(), null, 2)], { type: 'application/json' }), 'TourWallet-backup.json'))}
           upload={() => restoreInput.current?.click()} recoveryAction={() => account ? setModal({ type: 'recovery-code' }) : go('account?recover=1')} accountAction={() => {
-            if (account?.cloud) void run(async () => { await signOut(); go('home') }, 'Switched to guest.')
+            if (account) void run(async () => { await signOut(); go('home') }, 'Switched to guest.')
             else go('account')
           }}
+          deleteAccountAction={() => setModal({ type: 'delete-account' })}
           pdf={trip && (() => void run(() => pdf(trip)))} csv={trip && (() => csv(trip))} installable={Boolean(installPrompt)}
           install={() => { if (!installPrompt) { notify('Open your browser menu and choose Install app or Add to Home Screen.'); return }
             void run(async () => { await installPrompt.prompt(); await installPrompt.userChoice; setInstallPrompt(undefined) }) }}/>}
@@ -372,6 +374,9 @@ function App() {
       if (file) void run(async () => { const count = await restore(file); notify(count ? 'Backup imported. Trips already on this device were kept.' : 'This backup has no new trips.') })
     }}/>
     {modal?.type === 'recovery-code' && account && <RecoveryCodeForm close={close}/> }
+    {modal?.type === 'delete-account' && account && <DeleteAccountForm username={account.username} close={close} done={() => {
+      close(); go('home'); notify('Account deleted.')
+    }}/>}
     {modal?.type === 'display-name' && <DisplayNameForm name={displayName} close={close} done={() => { close(); notify('Name saved.') }}/>}
     {modal?.type === 'share' && <ShareTripSheet data={modal.data} link={modal.link} code={modal.code} close={close} copy={copy}/>}
     {modal?.type === 'quick' && <Sheet title="Add to TourWallet" close={close}><div className="quick-actions">

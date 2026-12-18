@@ -1,22 +1,30 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { ArrowRight, Banknote, Check, Clipboard, Cloud, Download, ExternalLink, ImageUp, Link2, QrCode, Save, Trash2, UsersRound } from 'lucide-react'
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { ArrowRight, Banknote, Check, Clipboard, Cloud, Download, ExternalLink, Eye, EyeOff, ImageUp, Link2, QrCode, Save, Trash2, UsersRound } from 'lucide-react'
 import { asset, categories, days, inr, person, today, toCents, uid, type Activity, type Attachment, type Expense, type Person, type Split, type Trip } from './model'
 import { ledger, paymentLimit, splitAmount } from './finance'
-import { acceptTraveler, attachmentUrl, commit, createTrip, joinTrip, openLegacyAccount, profileName, readAttachment, resetAccountPassword, setDisplayName, setProfile, setRecoveryCode, sharingCredential, useAccount, useStore } from './store'
+import { acceptTraveler, attachmentUrl, commit, createTrip, deleteAccount, joinTrip, profileName, readAttachment, resetAccountPassword, setDisplayName, setProfile, setRecoveryCode, sharingCredential, useAccount, useStore } from './store'
 import { Avatar, Sheet } from './ui'
 import { ChoiceField, DateField, TimeField } from './fields'
 import { download } from './exports'
 import { qrDownloadName, qrPhotoUrl, readQrPhoto } from './qr-photo'
 import { exchangeFromFile, exchangeFromToken, tokenFromLink, type Exchange } from './invitations'
 import { hasRoomAccess, isLiveCode } from './live-roster'
+import { passwordHint } from './accounts'
 
 export const formValue = (data: FormData, key: string) => String(data.get(key) || '').trim()
 const moneyField = { type: 'number', min: 0, max: 999999999.99, step: '.01', inputMode: 'decimal' as const }
 export const mapsUrl = (place: string) => 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(place)
 
-export function Form({ children, submit, label, icon, disabled = false, className = '' }: { children: ReactNode; submit: (data: FormData) => Promise<void>; label: string; icon?: ReactNode; disabled?: boolean; className?: string }) {
+export function Form({ children, submit, label, icon, disabled = false, className = '', busyLabel = 'Saving…', danger = false, noValidate = false }: {
+  children: ReactNode; submit: (data: FormData) => Promise<void>; label: string; icon?: ReactNode; disabled?: boolean; className?: string;
+  busyLabel?: string; danger?: boolean; noValidate?: boolean
+}) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const errorMessage = useRef<HTMLParagraphElement>(null)
+  useEffect(() => {
+    if (error && noValidate) errorMessage.current?.scrollIntoView({ block: 'nearest' })
+  }, [error, noValidate])
   const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     if (disabled || busy) return
@@ -25,7 +33,11 @@ export function Form({ children, submit, label, icon, disabled = false, classNam
     catch (cause) { setError(String((cause as { message?: string })?.message || 'Could not save the changes.')) }
     finally { setBusy(false) }
   }
-  return <form className={'form ' + className} onSubmit={onSubmit}>{children}{error && <p role="alert" className="error">{error}</p>}<button className="button primary form-submit" disabled={busy || disabled}>{icon || <Check size={17}/>} {busy ? 'Saving…' : label}</button></form>
+  return <form className={'form ' + className} noValidate={noValidate} onSubmit={onSubmit}>
+    {children}
+    {error && <p ref={errorMessage} role="alert" className="error">{error}</p>}
+    <button className={'button form-submit ' + (danger ? 'danger' : 'primary')} disabled={busy || disabled}>{icon || <Check size={17}/>} {busy ? busyLabel : label}</button>
+  </form>
 }
 const tripCovers = [
   { value: 'ooty-banner', label: 'Ooty hills' },
@@ -81,8 +93,10 @@ export function TripForm({ trip, done }: { trip?: Trip; done: (id: string) => vo
 
 function RecoveryCodeCard({ code, done, buttonText }: { code: string; done: () => void; buttonText: string }) {
   const [copyStatus, setCopyStatus] = useState('')
+  const heading = useRef<HTMLHeadingElement>(null)
+  useEffect(() => { heading.current?.focus() }, [])
   return <div className="form recovery-card">
-    <h2>Save your recovery code</h2>
+    <h2 ref={heading} tabIndex={-1}>Save your recovery code</h2>
     <p className="hint">Save it somewhere private. Each recovery code works once.</p>
     <code className="recovery-code" data-testid="recovery-code">{code}</code>
     <div className="form-actions recovery-actions">
@@ -107,34 +121,52 @@ export function RecoveryCodeForm({ close }: { close: () => void }) {
   </Sheet>
 }
 
+function PasswordField({ label, name, newPassword = false }: { label: string; name: string; newPassword?: boolean }) {
+  const [visible, setVisible] = useState(false)
+  const id = useId()
+  const Icon = visible ? EyeOff : Eye
+  return <div className="password-group">
+    <label htmlFor={id}>{label}</label>
+    <div className="password-field">
+      <input id={id} name={name} type={visible ? 'text' : 'password'} required autoComplete={newPassword ? 'new-password' : 'current-password'} autoCapitalize="none" spellCheck={false}/>
+      <button type="button" className="icon-button" aria-label={(visible ? 'Hide ' : 'Show ') + label.toLowerCase()} onClick={() => setVisible(!visible)}><Icon size={17}/></button>
+    </div>
+  </div>
+}
+
+export function DeleteAccountForm({ username, close, done }: { username: string; close: () => void; done: () => void }) {
+  const online = useStore(state => state.online)
+  return <Sheet title="Delete account" description={'Permanently delete the TourWallet account for ' + username + '.'} close={close}>
+    <Form label="Permanently delete account" busyLabel="Deleting account…" icon={<Trash2 size={17}/>} danger noValidate disabled={!online} submit={async data => {
+      if (!data.has('confirmDeletion')) throw new Error('Confirm that you understand the account will be deleted.')
+      await deleteAccount(String(data.get('currentPassword') || ''))
+      done()
+    }}>
+      <p className="hint">Your sign-in details and recovery code will be erased. All devices will be signed out, shared trips you organize will close, and your account’s saved trips on this device will be removed.</p>
+      <p className="hint">Other travelers keep their trip history. Your shared payment QR will be removed.</p>
+      {!online && <p className="notice" role="status">Connect to the internet to delete your account.</p>}
+      <PasswordField label="Current password" name="currentPassword"/>
+      <label className="delete-account-acknowledgment"><input type="checkbox" required name="confirmDeletion"/> I understand that account deletion is permanent.</label>
+    </Form>
+  </Sheet>
+}
+
 export function AccountForm({ done, guest, startRecovery = false }: { done: () => void; guest?: () => void; startRecovery?: boolean }) {
-  const [mode, setMode] = useState<'login' | 'register' | 'recover' | 'legacy'>(startRecovery ? 'recover' : 'login')
+  const [mode, setMode] = useState<'login' | 'register' | 'recover'>(startRecovery ? 'recover' : 'login')
   const [recovery, setRecovery] = useState('')
   const identity = useStore(state => state.account)
   const online = useStore(state => state.online)
-  const hasLegacyAccounts = useStore(state => state.hasLegacyAccounts)
   const [username, setUsername] = useState(identity?.username || '')
   const [signupCode, setSignupCode] = useState('')
   const accountNotice = !online ? <p className="notice account-notice" role="status">Connect to the internet to use your account.</p> : undefined
   if (signupCode) return <div className="form-panel panel account-panel">
     <RecoveryCodeCard code={signupCode} done={done} buttonText="Continue to TourWallet"/>
   </div>
-  if (mode === 'legacy') return <div className="form-panel panel account-panel">
-    <Form label="Open saved account" submit={async data => {
-      await openLegacyAccount(formValue(data, 'username'), String(data.get('password') || ''))
-      done()
-    }}>
-      <h2>Browser-only account</h2>
-      <p className="hint">Open older trips saved on this device. You can export them from Settings & Backup.</p>
-      <label>Username<input name="username" required maxLength={32} autoComplete="username" autoCapitalize="none" spellCheck={false} defaultValue={username}/></label>
-      <label>Password<input name="password" type="password" required maxLength={128} autoComplete="current-password"/></label>
-    </Form>
-    <div className="account-footer"><button type="button" className="text-button" onClick={() => setMode('login')}>Back to online sign in</button></div>
-  </div>
   if (mode === 'recover') return <div className="form-panel panel account-panel">
     {recovery ? <RecoveryCodeCard code={recovery} buttonText="Go to sign in" done={() => { setRecovery(''); setMode('login') }}/> : <>
-      <Form label="Reset password" disabled={!online} submit={async values => {
+      <Form label="Reset password" busyLabel="Resetting password…" noValidate disabled={!online} submit={async values => {
         const password = String(values.get('password') || '')
+        if (!formValue(values, 'recoveryCode')) throw new Error('Enter your recovery code.')
         if (password !== values.get('confirmation')) throw new Error('Enter the same password in both fields.')
         const name = formValue(values, 'username')
         setRecovery(await resetAccountPassword(name, formValue(values, 'recoveryCode'), password))
@@ -145,8 +177,9 @@ export function AccountForm({ done, guest, startRecovery = false }: { done: () =
         {accountNotice}
         <label>Username<input name="username" required maxLength={32} autoComplete="username" autoCapitalize="none" spellCheck={false} defaultValue={username}/></label>
         <label>Recovery code<input name="recoveryCode" required maxLength={64} autoComplete="off" autoCapitalize="characters" spellCheck={false}/></label>
-        <label>New password<input name="password" type="password" required minLength={10} maxLength={128} autoComplete="new-password"/></label>
-        <label>Confirm password<input name="confirmation" type="password" required maxLength={128} autoComplete="new-password"/></label>
+        <PasswordField label="New password" name="password" newPassword/>
+        <p className="hint">{passwordHint}</p>
+        <PasswordField label="Confirm password" name="confirmation" newPassword/>
       </Form>
       <div className="account-footer"><button type="button" className="text-button" onClick={() => setMode('login')}>Back to sign in</button></div>
     </>}
@@ -161,7 +194,8 @@ export function AccountForm({ done, guest, startRecovery = false }: { done: () =
       <button className={mode === 'login' ? 'selected' : ''} aria-pressed={mode === 'login'} onClick={() => setMode('login')}>Sign in</button>
       <button className={mode === 'register' ? 'selected' : ''} aria-pressed={mode === 'register'} onClick={() => setMode('register')}>Create account</button>
     </div>
-    <Form key={mode} disabled={!online} label={mode === 'login' ? 'Sign in' : 'Create account'} icon={<ArrowRight size={17}/>} submit={async data => {
+    <Form key={mode} noValidate disabled={!online} label={mode === 'login' ? 'Sign in' : 'Create account'}
+      busyLabel={mode === 'login' ? 'Signing in…' : 'Creating account…'} icon={<ArrowRight size={17}/>} submit={async data => {
       const password = String(data.get('password') || '')
       if (mode === 'register' && password !== data.get('confirmation')) throw new Error('Enter the same password in both fields.')
       const code = await useAccount(mode, formValue(data, 'username'), password, formValue(data, 'displayName'))
@@ -171,14 +205,15 @@ export function AccountForm({ done, guest, startRecovery = false }: { done: () =
       {accountNotice}
       {mode === 'register' && <label>Name<input name="displayName" required maxLength={50} autoComplete="name" placeholder="Name shown in TourWallet"/></label>}
       <label>Username<input name="username" required maxLength={32} autoComplete="username" autoCapitalize="none" spellCheck={false} value={username} onChange={event => setUsername(event.target.value)}/></label>
-      <label>Password<input name="password" type="password" required maxLength={128} minLength={mode === 'register' ? 10 : undefined} autoComplete={mode === 'register' ? 'new-password' : 'current-password'}/></label>
-      {mode === 'register' && <label>Confirm password<input name="confirmation" type="password" required maxLength={128} autoComplete="new-password"/></label>}
-      {identity && !identity.cloud && mode === 'login' && <p className="hint">Enter your existing password to move this account online.</p>}
+      <PasswordField label="Password" name="password" newPassword={mode === 'register'}/>
+      {mode === 'register' && <>
+        <p className="hint">{passwordHint}</p>
+        <PasswordField label="Confirm password" name="confirmation" newPassword/>
+      </>}
       {!guest && <p className="hint">After signing in, you’ll return to the invitation.</p>}
     </Form>
     {(mode === 'login' || guest) && <div className="account-footer">
       {mode === 'login' && <button type="button" className="text-button" onClick={() => setMode('recover')}>Forgot password?</button>}
-      {guest && hasLegacyAccounts && <button type="button" className="text-button" onClick={() => setMode('legacy')}>Open a browser-only account</button>}
       {guest && <button type="button" className="button secondary" onClick={guest}>Continue as guest</button>}
     </div>}
   </div>
@@ -194,7 +229,7 @@ export function DisplayNameForm({ name, close, done }: { name: string; close: ()
 
 export function JoinForm({ token, done, account }: { token: string; done: (id: string, message: string) => void; account: (pending: string) => void }) {
   const name = useStore(state => profileName(state.profile, state.account))
-  const signedIn = useStore(state => Boolean(state.account?.cloud))
+  const signedIn = useStore(state => Boolean(state.account))
   const [exchange, setExchange] = useState<Exchange>()
   const requiresAccount = Boolean(token && !signedIn)
   const [loading, setLoading] = useState(Boolean(token) && !requiresAccount)

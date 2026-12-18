@@ -12,7 +12,7 @@ const intent = '3de110e7-3dde-11ec-9f8a-fb01f4a3c11b'
 
 function fixture() {
   const sqlite = new DatabaseSync(':memory:')
-  for (const file of ['./schema.sql', './accounts.sql']) sqlite.exec(readFileSync(new URL(file, import.meta.url), 'utf8'))
+  for (const file of ['./schema.sql', './accounts.sql', './account-lifecycle.sql']) sqlite.exec(readFileSync(new URL(file, import.meta.url), 'utf8'))
   const broadcasts = []
   const env = {
     APP_ORIGIN: origin, AUTH_PEPPER: 'test-secret',
@@ -136,19 +136,11 @@ test('online accounts sign in separately, open shared links, and revoke every se
   assert.equal((await auth('session', undefined, next.token, 'GET')).status, 401)
 })
 
-test('only a verified legacy room credential preserves the prior membership ID', async () => {
-  const { send, sqlite } = fixture()
-  const legacyId = 'old-traveler'
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(member))
-  const hash = Buffer.from(digest).toString('hex')
-  sqlite.prepare('INSERT INTO auth_legacy_memberships VALUES (?, ?, ?)').run('a'.repeat(43), hash, legacyId)
-  const body = { username: 'legacy_traveler', proof: '4'.repeat(64), displayName: 'Returning traveler',
-    migration: { room: 'a'.repeat(43), credential: owner } }
-  assert.equal((await send('POST', '', body, undefined, '/v3/account/register')).status, 409)
-  body.migration.credential = member
-  const response = await send('POST', '', body, undefined, '/v3/account/register')
-  assert.equal(response.status, 201)
-  assert.equal((await response.json()).account.id, legacyId)
+test('retired browser-account migration is rejected', async () => {
+  const { send } = fixture()
+  const response = await send('POST', '', { username: 'legacy_traveler', proof: '4'.repeat(64), displayName: 'Returning traveler',
+    migration: { room: 'a'.repeat(43), credential: member } }, undefined, '/v3/account/register')
+  assert.equal(response.status, 410)
 })
 
 
@@ -216,4 +208,59 @@ test('shared-trip access requires a current account session and reset disconnect
   assert.equal((await send('GET', '/sync', undefined, undefined, route, renewed.token)).status, 200)
   assert.equal((await send('POST', '/sync', edit, undefined, route, renewed.token)).status, 200)
   assert.equal((await send('DELETE', '', undefined, undefined, route, organizer.token)).status, 200)
+})
+
+
+test('signup retry keeps one account and returns the same recovery code', async () => {
+  const { send, sqlite } = fixture()
+  const register = data => send('POST', '', data, undefined, '/v3/account/register')
+  const signup = { username: 'repeat_signup', displayName: 'New traveler', proof: 'e'.repeat(64), signupKey: 'r'.repeat(43) }
+  const responses = await Promise.all([register(signup), register(signup)])
+  assert.deepEqual(responses.map(response => response.status).sort(), [200, 201])
+  const [first, retry] = await Promise.all(responses.map(response => response.json()))
+  assert.equal(first.account.id, retry.account.id)
+  assert.equal(first.recoveryCode, retry.recoveryCode)
+  assert.notEqual(first.token, retry.token)
+  assert.equal((await register({ ...signup, signupKey: 'z'.repeat(43) })).status, 409)
+  assert.equal((await register({ ...signup, proof: 'f'.repeat(64) })).status, 409)
+  assert.equal(sqlite.prepare('SELECT count(*) AS total FROM auth_accounts').get().total, 1)
+})
+
+test('account deletion is self-service and removes credentials, sessions and owned shared data', async () => {
+  const { send, sqlite } = fixture()
+  const auth = (action, body, token, method = 'POST') => send(method, '', body, token, '/v3/account/' + action)
+  const proof = 'e'.repeat(64)
+  const details = { username: 'delete_me', displayName: 'Departing traveler', proof, signupKey: 'g'.repeat(43) }
+  const target = await (await auth('register', details)).json()
+  const secondSession = await (await auth('login', details)).json()
+  const other = await (await auth('register', { username: 'other_traveler', displayName: 'Other traveler', proof })).json()
+  const shared = route.replace(/a+$/, 'b'.repeat(43))
+  const publish = (server, traveler) => send('PUT', '', { owner: traveler.account.id, snapshot: 'ciphertext',
+    members: [{ id: traveler.account.id, body: 'name' }] }, undefined, server, traveler.token)
+  assert.equal((await publish(route, target)).status, 200)
+  assert.equal((await publish(shared, other)).status, 200)
+  assert.equal((await send('POST', '/members', { id: target.account.id, body: 'name' }, undefined, shared, target.token)).status, 200)
+  assert.equal((await send('PUT', '/sync', { snapshot: 'current' }, undefined, route, target.token)).status, 200)
+  const photo = '/payments/' + target.account.id
+  assert.equal((await send('PUT', photo, { body: 'ciphertext', previous: null, version: intent }, undefined, shared, target.token)).status, 200)
+  assert.equal((await auth('delete', { proof, confirm: true })).status, 401)
+  assert.equal((await auth('delete', { proof: 'a'.repeat(64), confirm: true }, target.token)).status, 403)
+  assert.equal((await auth('delete', { proof }, target.token)).status, 400)
+
+  const removed = await auth('delete', { proof, confirm: true, accountId: other.account.id }, target.token)
+  assert.equal(removed.status, 200)
+  assert.equal((await removed.json()).deleted, true)
+  assert.equal(sqlite.prepare('SELECT * FROM auth_accounts WHERE id = ?').get(target.account.id), undefined)
+  assert.equal(sqlite.prepare('SELECT * FROM auth_sessions WHERE account_id = ?').get(target.account.id), undefined)
+  assert.equal(sqlite.prepare('SELECT * FROM auth_signup_attempts WHERE account_id = ?').get(target.account.id), undefined)
+  assert.equal(sqlite.prepare('SELECT * FROM rooms WHERE owner_id = ?').get(target.account.id), undefined)
+  assert.equal(sqlite.prepare('SELECT * FROM shared_trip_bases').get(), undefined)
+  assert.equal((await auth('login', details)).status, 401)
+  assert.equal((await auth('session', undefined, secondSession.token, 'GET')).status, 401)
+  assert.equal((await send('GET', photo, undefined, undefined, shared, other.token)).status, 404)
+  assert.equal((await send('GET', '/sync', undefined, undefined, shared, other.token)).status, 200)
+  assert.equal((await auth('session', undefined, other.token, 'GET')).status, 200)
+  const recreated = await auth('register', { ...details, signupKey: 'x'.repeat(43) })
+  assert.equal(recreated.status, 201)
+  assert.notEqual((await recreated.json()).account.id, target.account.id)
 })
