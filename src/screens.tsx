@@ -28,12 +28,6 @@ export function Home({ trip, actor, navigate, openExpense, openActivity, addExpe
   return <>
     <div className="dashboard-top"><TripHero trip={trip} onOpen={() => navigate('overview')}/><Budget trip={trip} onOpen={() => navigate('budget')}/></div>
     <StatStrip trip={trip} actor={actor} onBalances={() => navigate('balances')} onBudget={() => navigate('budget')}/>
-    <section className="mobile-home-actions"><h2>Quick Shortcuts</h2>
-      <div className="overview-links">{[
-        { route: 'expenses', label: 'Expenses', icon: FileText }, { route: 'plan', label: 'Itinerary', icon: CalendarDays }, { route: 'members', label: 'Members', icon: UsersRound },
-      ].map(({ route, label, icon: Icon }) => <button className="panel" key={route} onClick={() => navigate(route)}><Icon size={28}/>{label}</button>)}</div>
-      <button className="button primary mobile-add-expense" onClick={addExpense}><Plus size={23}/> Add Expense</button>
-    </section>
     <div className={'dashboard-bottom home-desktop-details' + (trip.meetup ? ' has-meetup' : '')}>
       <section className="home-recent"><SectionHead title="Recent expenses" action="View expenses" onAction={() => navigate('expenses')}/>
         {latest.length ? <div className="panel"><ExpenseRows expenses={latest} trip={trip} onClick={openExpense}/></div> : <Empty title="No expenses yet" description="Record your first expense to start tracking the trip."><button className="button secondary small" onClick={() => navigate('expense')}>Add expense</button></Empty>}
@@ -48,6 +42,12 @@ export function Home({ trip, actor, navigate, openExpense, openActivity, addExpe
         </div>
       </section>
     </div>
+    <section className="mobile-home-actions"><h2>Quick Shortcuts</h2>
+      <div className="overview-links">{[
+        { route: 'expenses', label: 'Expenses', icon: FileText }, { route: 'plan', label: 'Itinerary', icon: CalendarDays }, { route: 'members', label: 'Members', icon: UsersRound },
+      ].map(({ route, label, icon: Icon }) => <button className="panel" key={route} onClick={() => navigate(route)}><Icon size={28}/>{label}</button>)}</div>
+      <button className="button primary mobile-add-expense" onClick={addExpense}><Plus size={23}/> Add Expense</button>
+    </section>
   </>
 }
 
@@ -177,6 +177,7 @@ export function Members({ trip, actor, profile, add, share, openReply, tripNotic
   respond: (response: Rsvp | null) => Promise<void>
 }) {
   const organizer = trip.owner === actor
+  const canConnect = Boolean(trip.shareKey && !trip.liveRoster?.published && !trip.liveRoster?.closed)
   const self = trip.members.find(member => member.id === actor)
   const [savingRsvp, setSavingRsvp] = useState(false)
   const counts = { going: 0, maybe: 0, declined: 0 }
@@ -208,18 +209,18 @@ export function Members({ trip, actor, profile, add, share, openReply, tripNotic
           </div>)}
         </div>
       </section>
-      <section><SectionHead title="Cross-device invitations"/>
+      <section>{(organizer || canConnect || tripNotice) && <><SectionHead title="Cross-device invitations"/>
         <div className="panel settings-card invite-settings">
           {tripNotice && <p className="trip-sync-status invitation-notice" role="status"><CloudOff size={15}/> {tripNotice}</p>}
           {organizer ? <>
             {!trip.completed && <SettingRow icon={<Link2 size={21}/>} title="Share trip invitation" detail="Send a link for travelers to join with an account" onClick={share}/>}
             {!trip.completed && <SettingRow icon={<Upload size={20}/>} title="Open a join reply" detail="Add a traveler who sent you their reply" onClick={openReply}/>}
             <SettingRow icon={<UsersRound size={20}/>} title="Add Traveler" detail="Include someone in trip splits" onClick={add}/>
-          </> : trip.shareKey && !trip.liveRoster?.published && !trip.liveRoster?.closed && <>
+          </> : canConnect && <>
             <SettingRow icon={<Link2 size={20}/>} title="Connect to the shared trip" detail="Open the organizer’s short invite or trip code" onClick={openReply}/>
             <SettingRow icon={<Upload size={20}/>} title="Send join reply" detail="For a trip shared as an offline file" onClick={share}/>
           </>}
-        </div>
+        </div></>}
         {trip.members.some(member => member.id === actor) && <div className="panel settings-card payment-profile-card"><SettingRow icon={<QrCode size={21}/>} title="QR Setup (Payments)" detail="Manage your UPI ID and payment QR" onClick={profile}/></div>}
       </section>
     </div>

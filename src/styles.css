@@ -660,7 +660,7 @@ input[type='checkbox'] { width: 17px; height: 17px; accent-color: #087c5a; }
   .mobile-home-actions .overview-links button, .view-overview .overview-links button { flex-direction: column; justify-content: center; min-height: 83px; font-size: 12px; text-align: center; }
   .mobile-home-actions .overview-links button svg { color: var(--green); }
   .home-desktop-details { display: none; }
-  .home-desktop-details.has-meetup { display: block; }
+  .home-desktop-details.has-meetup { display: block; margin-top: 16px; }
   .home-desktop-details .home-recent, .home-desktop-details .home-upcoming,
   .home-desktop-details .itinerary-banner { display: none; }
   .mobile-add-expense { display: flex; width: 100%; margin-top: 13px; min-height: 48px; font-size: 16px; border-radius: 16px; }
