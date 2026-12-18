@@ -146,7 +146,10 @@ export function DeleteAccountForm({ username, close, done }: { username: string;
       <p className="hint">Other travelers keep their trip history. Your shared payment QR will be removed.</p>
       {!online && <p className="notice" role="status">Connect to the internet to delete your account.</p>}
       <PasswordField label="Current password" name="currentPassword"/>
-      <label className="delete-account-acknowledgment"><input type="checkbox" required name="confirmDeletion"/> I understand that account deletion is permanent.</label>
+      <label className="delete-account-acknowledgment">
+        <input type="checkbox" required name="confirmDeletion"/>
+        <span>I understand that account deletion is permanent.</span>
+      </label>
     </Form>
   </Sheet>
 }
