@@ -92,7 +92,7 @@ export function DateField({ label, name, initialValue }: DateTimeProps) {
   </>
 }
 
-export function TimeField({ label, name, initialValue }: DateTimeProps) {
+export function TimeField({ label, name, initialValue, optional = false }: DateTimeProps & { optional?: boolean }) {
   const [value, setValue] = useState(initialValue)
   const [open, setOpen] = useState(false)
   const [hour, setHour] = useState('')
@@ -105,9 +105,9 @@ export function TimeField({ label, name, initialValue }: DateTimeProps) {
   }
   return <>
     <input type="hidden" name={name} value={value}/>
-    <PickerDialog label={label} valueLabel={timeText(value)} icon={<Clock3 size={16}/>} open={open} onOpenChange={next => {
+    <PickerDialog label={label} valueLabel={value ? timeText(value) : 'Add time'} icon={<Clock3 size={16}/>} open={open} onOpenChange={next => {
       if (next) {
-        const [savedHour, savedMinute] = value.split(':')
+        const [savedHour, savedMinute] = (value || '09:00').split(':')
         setHour(savedHour); setMinute(savedMinute)
       }
       setOpen(next)
@@ -120,6 +120,7 @@ export function TimeField({ label, name, initialValue }: DateTimeProps) {
           <label>Minute (0–59)<input inputMode="numeric" maxLength={2} value={minute} onChange={event => setMinute(event.target.value)}/></label>
         </div>
         <button type="button" className="button primary" disabled={!valid} onClick={save}>Set time</button>
+        {optional && value && <button type="button" className="button secondary" onClick={() => { setValue(''); setOpen(false) }}>Clear time</button>}
       </div>
     </PickerDialog>
   </>

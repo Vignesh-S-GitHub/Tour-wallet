@@ -8,7 +8,7 @@ import { asset, inr, person, type Activity, type Expense, type Payment } from '.
 import { useStore, backup, commit, deleteTrip, profileName, publishTrip, restore, setProfile, shareTrip, signOut, start, syncTripMembers, validateAccountSession, welcomeKey } from './store'
 import { Avatar, Brand, Budget, Sheet, TripHero } from './ui'
 import { Balances, BudgetScreen, ExpenseScreen, Home, Members, Plan, SettingsView, Trips } from './screens'
-import { AccountForm, ActivityForm, AttachmentButton, DeleteAccountForm, DisplayNameForm, ExpenseForm, LocalMemberForm, JoinForm, PaySheet, PaymentProfile, RecoveryCodeForm, ShareTripSheet, SplitForm, TripForm, type Draft, type PaymentTarget } from './forms'
+import { AccountForm, ActivityForm, AttachmentButton, DeleteAccountForm, DisplayNameForm, ExpenseForm, LocalMemberForm, JoinForm, MeetupForm, PaySheet, PaymentProfile, RecoveryCodeForm, ShareTripSheet, SplitForm, TripForm, type Draft, type PaymentTarget } from './forms'
 import { csv, download, pdf } from './exports'
 import { hasRoomAccess, openTripEvents } from './live-roster'
 import { exchangeLink, invitationToken, liveInvitationLink, type Exchange } from './invitations'
@@ -30,6 +30,7 @@ type Modal =
   | { type: 'expense'; item: Expense }
   | { type: 'pay'; target: PaymentTarget }
   | { type: 'activity'; item?: Activity }
+  | { type: 'meetup' }
   | { type: 'profile' }
   | { type: 'display-name' }
   | { type: 'recovery-code' }
@@ -37,7 +38,7 @@ type Modal =
   | { type: 'local-member' }
   | { type: 'quick' }
   | { type: 'share'; data: Exchange; link: string; code?: string }
-  | { type: 'confirm'; title: string; description: string; action: () => Promise<void>; deleteLabel?: string; success?: string }
+  | { type: 'confirm'; title: string; description: string; action: () => Promise<void>; deleteLabel?: string; success?: string; successCheck?: boolean }
 type InstallPrompt = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> }
 const path = (hash: string) => hash.startsWith('#/j/') ? 'join' : (hash.replace(/^#\/?/, '').split('?')[0] || 'home')
 const go = (next: string) => { location.hash = '/' + next }
@@ -51,7 +52,7 @@ function App() {
   const [draft, setDraft] = useState<Draft>()
   const [editing, setEditing] = useState<Expense>()
   const [day, setDay] = useState(1)
-  const [flash, setFlash] = useState('')
+  const [flash, setFlash] = useState<{ message: string; check: boolean; id: number }>()
   const [rosterUnavailable, setRosterUnavailable] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const [installPrompt, setInstallPrompt] = useState<InstallPrompt>()
@@ -64,10 +65,10 @@ function App() {
   const roster = trip?.liveRoster
   const rosterCode = roster?.published ? roster.code : ''
   const roomAccess = hasRoomAccess(roster)
-  const notify = (message: string) => {
+  const notify = (message: string, check = false) => {
     window.clearTimeout(flashTimer.current)
-    setFlash(message)
-    flashTimer.current = window.setTimeout(() => setFlash(''), 3800)
+    setFlash({ message, check, id: performance.now() })
+    flashTimer.current = window.setTimeout(() => setFlash(undefined), 3800)
   }
   const run = async (action: () => Promise<unknown>, success?: string) => {
     try { await action(); if (success) notify(success) }
@@ -232,7 +233,7 @@ function App() {
   const joinToken = invitationToken(hash) || query.get('share') || ''
   const returnToJoin = () => go('join' + (joinToken ? '?share=' + encodeURIComponent(joinToken) : ''))
   const addExpense = () => { setEditing(undefined); setDraft(undefined); go('expense') }
-  const savedExpense = () => { setEditing(undefined); setDraft(undefined); go('expenses'); notify('Expense saved.') }
+  const savedExpense = () => { setEditing(undefined); setDraft(undefined); go('expenses'); notify('Expense saved.', true) }
   const openExpense = (item: Expense) => setModal({ type: 'expense', item })
   const openActivity = (item?: Activity) => setModal({ type: 'activity', item })
   const openPay = (target: PaymentTarget) => setModal({ type: 'pay', target })
@@ -245,12 +246,18 @@ function App() {
     title: operation === 'confirm' ? 'Confirm receipt?' : 'Withdraw payment report?',
     description: (operation === 'confirm' ? 'Confirm only if you received ' : 'Remove the pending report for ') + inr(payment.amount) + ' from ' + person(trip, payment.from) + '.',
     action: () => commit(trip, { type: operation, value: payment.id }),
+    success: operation === 'confirm' ? (payment.kind === 'advance' ? 'Contribution confirmed.' : 'Settlement confirmed.') : 'Payment report withdrawn.',
+    successCheck: operation === 'confirm',
     })
   }
   const back: Record<string, string> = { expense: 'expenses', expenses: 'overview', plan: 'overview', create: 'trips', join: 'trips', overview: 'trips', budget: 'overview', split: 'expense', balances: 'overview', members: 'overview', settings: 'home', account: query.has('return') ? 'join' + (joinToken ? '?share=' + encodeURIComponent(joinToken) : '') : 'settings' }
   const navActive = view === 'create' ? 'expense' : ['overview', 'budget', 'members', 'join'].includes(view) ? 'trips' : ['balances', 'expense', 'split'].includes(view) ? 'expenses' : view
   const navClick = (id: string) => id === 'expense' ? setModal({ type: 'quick' }) : go(id)
   const enter = (target: string) => { localStorage.setItem(welcomeKey, '1'); go(target) }
+
+  const toast = <div className="toast" role="status">{flash && <span key={flash.id}>
+    {flash.check && <Check className="toast-check" size={17} aria-hidden="true"/>}{flash.message}
+  </span>}</div>
 
   if (showWelcome) return <div className="welcome-shell">
     <div className="welcome-visual" style={{ backgroundImage: 'linear-gradient(#e2f5efbb,#d9f6e756),url(' + asset('ooty-banner') + ')' }}><Brand/></div>
@@ -262,7 +269,7 @@ function App() {
       <button className="button primary" onClick={() => enter(account ? 'home' : 'account')}>{account ? 'Open TourWallet' : 'Sign in or create an account'} <ArrowRight size={19}/></button>
       {!account && <button className="button secondary" onClick={() => enter('home')}><UserRound size={19}/> Continue as guest</button>}
       <button className="button secondary" onClick={() => enter('join')}><Link2 size={19}/> Join a trip <ArrowRight size={17}/></button>
-    </main><div className="toast" role="status">{flash && <span>{flash}</span>}</div>
+    </main>{toast}
   </div>
 
   return <div className={'shell view-' + view}>
@@ -350,9 +357,11 @@ function App() {
         {view === 'expenses' && <ExpenseScreen trip={trip} open={openExpense} add={addExpense}/>}
         {view === 'expense' && <ExpenseForm trip={trip} existing={editing} initial={draft} next={value => { setDraft(value); go('split') }} saved={savedExpense}/>}
         {view === 'split' && (draft ? <SplitForm trip={trip} draft={draft} setDraft={setDraft} saved={savedExpense}/> : <div className="panel simple"><p>Enter an expense to choose how to split it.</p><button className="button primary" onClick={addExpense}>Add expense</button></div>)}
-        {view === 'balances' && <Balances trip={trip} actor={actor} open={openPay} review={review}/>}
-        {view === 'members' && <Members trip={trip} actor={actor} profile={() => setModal({ type: 'profile' })} add={() => setModal({ type: 'local-member' })} share={() => openShare(trip.id)} openReply={() => go('join')} tripNotice={tripNotice}/>}
+        {view === 'balances' && <Balances trip={trip} actor={actor} open={openPay} review={review} copy={copy}/>}
+        {view === 'members' && <Members trip={trip} actor={actor} profile={() => setModal({ type: 'profile' })} add={() => setModal({ type: 'local-member' })} share={() => openShare(trip.id)} openReply={() => go('join')} tripNotice={tripNotice}
+          respond={response => run(() => commit(trip, { type: 'rsvp', value: response }), 'RSVP saved.')}/>}
         {view === 'plan' && <Plan trip={trip} day={Math.min(day, Math.max(1, Math.ceil((Date.parse(trip.end) - Date.parse(trip.start)) / 86400000) + 1))} setDay={setDay} edit={openActivity}
+          editMeetup={organizer && !trip.completed && !trip.liveRoster?.closed ? () => setModal({ type: 'meetup' }) : undefined}
           toggle={item => void run(() => commit(trip, { type: 'activity', value: { ...item, done: !item.done } }), item.done ? 'Activity reopened.' : 'Activity completed.')}/>}
         </>}
         {view === 'settings' && <SettingsView theme={profile.theme} name={displayName} avatar={profileAvatar} editName={() => setModal({ type: 'display-name' })} setTheme={theme => void run(() => setProfile({ theme }))} open={() => go('welcome')}
@@ -392,6 +401,7 @@ function App() {
     {modal?.type === 'pay' && <PaySheet trip={trip} target={modal.target} close={close} done={() => { close(); notify('Payment recorded.') }} copy={copy}/>}
     {modal?.type === 'profile' && actorMember && <PaymentProfile trip={trip} member={actorMember} close={close} done={() => { close(); notify('Payment profile saved.') }}/>}
     {modal?.type === 'local-member' && <LocalMemberForm trip={trip} close={close} done={() => { close(); notify('Traveler added.') }}/> }
+    {modal?.type === 'meetup' && <MeetupForm trip={trip} close={close} done={message => { close(); notify(message) }}/>}
     {modal?.type === 'activity' && <ActivityForm trip={trip} current={modal.item} day={day} close={close} done={() => { close(); notify('Itinerary saved.') }}
       remove={() => { const item = modal.item; if (item) setModal({ type: 'confirm', title: 'Delete itinerary item?', description: item.title, action: () => commit(trip, { type: 'delete_activity', value: item.id }) }) }}/>}
     {selectedExpense && <Sheet title={selectedExpense.title} description={selectedExpense.category + ' · ' + selectedExpense.date} close={close}>
@@ -406,10 +416,10 @@ function App() {
     </>}
     {modal?.type === 'confirm' && <Sheet title={modal.title} description={modal.description} close={close}>
       <div className="form-actions"><button className={'button ' + (modal.deleteLabel ? 'danger' : 'primary')} disabled={confirming} onClick={() => {
-        setConfirming(true); void modal.action().then(() => { close(); notify(modal.success || 'Changes saved.') }).catch(error => notify(error.message || 'Could not save.')).finally(() => setConfirming(false))
+        setConfirming(true); void modal.action().then(() => { close(); notify(modal.success || 'Changes saved.', modal.successCheck) }).catch(error => notify(error.message || 'Could not save.')).finally(() => setConfirming(false))
       }}>{confirming ? (modal.deleteLabel ? 'Deleting…' : 'Saving…') : (modal.deleteLabel || 'Confirm')}</button><button className="button secondary" onClick={close}>Cancel</button></div>
     </Sheet>}
-    <div className="toast" role="status">{flash && <span>{flash}</span>}</div>
+    {toast}
   </div>
 }
 

@@ -503,6 +503,30 @@ export function PaySheet({ trip, target, close, done, copy }: { trip: Trip; targ
   </Sheet>
 }
 
+export function MeetupForm({ trip, close, done }: { trip: Trip; close: () => void; done: (message: string) => void }) {
+  const [removeError, setRemoveError] = useState('')
+  const [removing, setRemoving] = useState(false)
+  return <Sheet title={trip.meetup ? 'Edit meetup' : 'Pin meetup spot'} close={close}>
+    <Form label="Save meetup" disabled={removing} submit={async data => {
+      const location = formValue(data, 'location')
+      if (!location) throw new Error('Enter the meetup location.')
+      await commit(trip, { type: 'meetup', value: { location, time: formValue(data, 'time') || undefined } })
+      done('Meetup pinned.')
+    }}>
+      <label>Meetup location<input name="location" required maxLength={110} defaultValue={trip.meetup?.location} placeholder="Station entrance, hotel lobby…"/></label>
+      <label>Meetup time (optional)<TimeField label="Meetup time" name="time" initialValue={trip.meetup?.time || ''} optional/></label>
+    </Form>
+    {trip.meetup && <button type="button" className="button secondary" disabled={removing} onClick={async () => {
+      setRemoving(true)
+      setRemoveError('')
+      try { await commit(trip, { type: 'meetup', value: null }); done('Meetup removed.') }
+      catch (error) { setRemoveError((error as Error).message || 'Could not remove the meetup.') }
+      finally { setRemoving(false) }
+    }}><Trash2 size={16}/> Remove meetup</button>}
+    {removeError && <p className="error" role="alert">{removeError}</p>}
+  </Sheet>
+}
+
 export function ActivityForm({ trip, current, day, close, done, remove }: { trip: Trip; current?: Activity; day: number; close: () => void; done: () => void; remove: () => void }) {
   return <Sheet title={current ? 'Edit itinerary item' : 'Add itinerary item'} close={close}>
     <Form label="Save itinerary item" submit={async data => {

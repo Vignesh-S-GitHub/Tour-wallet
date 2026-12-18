@@ -1,5 +1,5 @@
 import { isLiveCode, readInvitation } from './live-roster'
-import { categories, type Activity, type Attachment, type Expense, type Payment, type Person, type Trip } from './model'
+import { categories, rsvpOptions, type Activity, type Attachment, type Expense, type Meetup, type Payment, type Person, type Trip } from './model'
 
 const maxFileBytes = 4_000_000
 const maxLinkChars = 24_000
@@ -33,7 +33,16 @@ const date = (data: unknown) => {
 }
 function traveler(data: unknown): Person {
   const member = record(data)
-  return { id: identifier(member.id), name: text(member.name, 50).trim(), avatar: avatarKeys.find(key => key === member.avatar) }
+  return { id: identifier(member.id), name: text(member.name, 50).trim(),
+    avatar: avatarKeys.find(key => key === member.avatar), rsvp: member.rsvp === undefined ? undefined : option(member.rsvp, rsvpOptions) }
+}
+
+export function validatedMeetup(data: unknown): Meetup {
+  const item = record(data)
+  const location = text(item.location, 110).trim()
+  const time = item.time === undefined ? undefined : text(item.time, 5)
+  if (time !== undefined && !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time)) return invalid()
+  return { location, time }
 }
 
 const upiPattern = /^[A-Za-z0-9._-]{2,128}@[A-Za-z0-9.-]{2,64}$/
@@ -95,7 +104,8 @@ export function validatedTrip(data: unknown, local = false): Trip {
   for (const items of [expenses, payments, plan]) if (new Set(items.map(item => item.id)).size !== items.length) return invalid()
   return { id: identifier(trip.id), name: text(trip.name, 64), destination: text(trip.destination, 80), start, end,
     budget, emergency: integer(trip.emergency, 0, budget), contribution: integer(trip.contribution), owner: memberId(trip.owner),
-    members, completed: flag(trip.completed), image: option(trip.image, imageKeys.slice(0, 3)), expenses, payments, plan }
+    members, completed: flag(trip.completed), image: option(trip.image, imageKeys.slice(0, 3)), expenses, payments, plan,
+    meetup: trip.meetup === undefined ? undefined : validatedMeetup(trip.meetup) }
 }
 
 export function inviteFor(trip: Trip, key: string): Invite {

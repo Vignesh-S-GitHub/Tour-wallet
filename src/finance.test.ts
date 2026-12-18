@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { ledger, paymentLimit, splitAmount } from './finance'
+import { ledger, paymentLimit, settlementSummary, splitAmount } from './finance'
 import type { Expense, Payment, Trip } from './model'
 
 function tripFixture(): Trip {
@@ -56,4 +56,17 @@ test('a confirmed partial advance increases the group fund and leaves debts unch
   assert.equal(book.fund, 900000)
   assert.equal(book.net.owner, 300000)
   assert.equal(paymentLimit(trip, 'advance', 'guestC', 'owner'), 300000)
+})
+
+
+test('the shared summary uses confirmed balances and warns about reports awaiting confirmation', () => {
+  const trip = tripFixture()
+  const payment: Payment = { id: 'summary', kind: 'settlement', from: 'guestC', to: 'owner', amount: 40025,
+    date: '2025-03-16', method: 'cash', status: 'reported' }
+  trip.payments.push(payment)
+  assert.match(settlementSummary(trip), /guestC owes owner ₹1,000/)
+  assert.match(settlementSummary(trip), /until the recipient confirms them/)
+  payment.status = 'confirmed'
+  assert.match(settlementSummary(trip), /guestC owes owner ₹599\.75/)
+  assert.doesNotMatch(settlementSummary(trip), /Reported payments/)
 })

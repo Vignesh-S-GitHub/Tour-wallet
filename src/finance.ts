@@ -1,4 +1,4 @@
-import type { Split, Trip } from './model'
+import { inr, person, type Split, type Trip } from './model'
 
 export function splitAmount(amount: number, method: Split, people: string[], weights: Record<string, number> = {}) {
   if (!Number.isSafeInteger(amount) || amount <= 0) throw new Error('Enter a valid expense amount.')
@@ -58,6 +58,16 @@ export function ledger(trip: Trip) {
   }
   const totalCollected = Object.values(collected).reduce((a, b) => a + b, 0)
   return { spent, groupSpent, remaining: trip.budget - spent, net, shares, collected, totalCollected, fund: totalCollected - groupSpent, settlements }
+}
+
+export function settlementSummary(trip: Trip, settlements = ledger(trip).settlements) {
+  const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim()
+  const lines = settlements.map(({ from, to, amount }) =>
+    '- ' + oneLine(person(trip, from)) + ' owes ' + oneLine(person(trip, to)) + ' ' + inr(amount))
+  if (!lines.length) lines.push('Everyone is settled.')
+  const waitingForConfirmation = trip.payments.some(payment => payment.kind === 'settlement' && payment.status === 'reported')
+  if (waitingForConfirmation) lines.push('', 'Reported payments are included until the recipient confirms them.')
+  return [oneLine(trip.name) + ' — Settlements', ...lines].join('\n')
 }
 
 export function paymentLimit(trip: Trip, kind: 'advance' | 'settlement', from: string, to: string, confirm = false) {

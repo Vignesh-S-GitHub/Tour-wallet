@@ -51,7 +51,7 @@ export function Budget({ trip, onOpen, variant = 'home' }: { trip: Trip; onOpen?
     { label: 'Total budget', amount: trip.budget, key: 'total' },
   ]
   return <section className={'panel budget-panel budget-panel--' + variant} aria-label="Trip budget">
-    <div className="budget-amounts">{(variant === 'home' ? amounts : [...amounts].reverse()).map(({ label, amount, key }) => <div key={key} className={'budget-cell ' + key}><span>{label}</span><strong>{inr(amount)}</strong></div>)}</div>
+    <div className="budget-amounts">{(variant === 'home' ? amounts : [...amounts].reverse()).map(({ label, amount, key }) => <div key={key} className={'budget-cell ' + key + (key === 'remaining' && book.remaining < 0 ? ' over-budget' : '')}><span>{label}</span><strong>{inr(amount)}</strong></div>)}</div>
     <div className="meter"><Progress value={pct} label="Budget used"/><span>{pct}%</span></div>
     {onOpen && <button className="text-button budget-link" onClick={onOpen}>Budget & contributions <ArrowRight size={16}/></button>}
   </section>
@@ -60,9 +60,9 @@ export function StatStrip({ trip, actor, onBalances, onBudget }: { trip: Trip; a
   const book = ledger(trip)
   const net = book.net[actor] || 0
   return <div className="stat-strip">
-    <button onClick={onBalances}><span className="tile-icon mint">{net < 0 ? <ArrowUpRight size={19}/> : <ArrowDownLeft size={19}/>}</span><span><small>{net < 0 ? 'You owe' : 'You’ll receive'}</small><b>{inr(Math.abs(net))}</b></span><ChevronRight className="stat-arrow" size={16}/></button>
+    <button onClick={onBalances}><span className={'tile-icon ' + (net < 0 ? 'sand' : 'mint')}>{net < 0 ? <ArrowUpRight size={19}/> : <ArrowDownLeft size={19}/>}</span><span><small>{net < 0 ? 'You owe' : net > 0 ? 'You’ll receive' : 'Your balance'}</small><b>{inr(Math.abs(net))}</b></span><ChevronRight className="stat-arrow" size={16}/></button>
     <button onClick={onBalances}><span className="tile-icon sky"><UsersRound size={19}/></span><span><small>Your share</small><b>{inr(book.shares[actor] || 0)}</b></span><ChevronRight className="stat-arrow" size={16}/></button>
-    <button className="stat-contributions" onClick={onBudget}><span className="tile-icon sand"><IndianRupee size={19}/></span><span><small>Contributions collected</small><b>{inr(book.totalCollected)}</b></span><ChevronRight className="stat-arrow" size={16}/></button>
+    <button className="stat-contributions" onClick={onBudget}><span className="tile-icon mint"><IndianRupee size={19}/></span><span><small>Contributions collected</small><b>{inr(book.totalCollected)}</b></span><ChevronRight className="stat-arrow" size={16}/></button>
   </div>
 }
 export function ExpenseRows({ expenses, trip, onClick }: { expenses: Expense[]; trip: Trip; onClick: (expense: Expense) => void }) {

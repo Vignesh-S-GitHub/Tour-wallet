@@ -1,7 +1,7 @@
 import { lazy, Suspense, useMemo, useState } from 'react'
-import { ArrowDownLeft, ArrowRight, ArrowUpRight, Banknote, CalendarDays, Check, ChevronRight, CircleCheck, Cloud, CloudOff, Copy, Crown, Download, ExternalLink, FileSpreadsheet, FileText, Link2, MapPin, Moon, Plus, QrCode, Search, Settings, Smartphone, Sun, Trash2, Upload, UserRound, UsersRound, Wallet } from 'lucide-react'
-import { asset, categories, dateText, days, inr, person, status, timeText, tripDays, type Activity, type Expense, type Payment, type Person, type Trip } from './model'
-import { ledger, paymentLimit } from './finance'
+import { ArrowDownLeft, ArrowRight, ArrowUpRight, Banknote, CalendarDays, Check, ChevronRight, CircleCheck, Cloud, CloudOff, Copy, Crown, Download, ExternalLink, FileSpreadsheet, FileText, Link2, MapPin, Moon, Pencil, Plus, QrCode, Search, Settings, Smartphone, Sun, Trash2, Upload, UserRound, UsersRound, Wallet } from 'lucide-react'
+import { asset, categories, dateText, days, inr, person, rsvpLabels, rsvpOptions, status, timeText, tripDays, type Activity, type Expense, type Meetup, type Payment, type Person, type Rsvp, type Trip } from './model'
+import { ledger, paymentLimit, settlementSummary } from './finance'
 import { Avatar, Budget, Empty, ExpenseRows, Progress, SectionHead, StatStrip, TripHero, categoryIcons, colors } from './ui'
 import { useStore } from './store'
 import { GroupBalanceNotice, mapsUrl, PaymentQr, type PaymentTarget } from './forms'
@@ -9,6 +9,16 @@ import { qrPhotoUrl } from './qr-photo'
 import { ChoiceField } from './fields'
 
 const CategoryChart = lazy(() => import('./category-chart'))
+const rsvpChoices = [{ value: 'unanswered', label: 'No response' }, ...rsvpOptions.map(value => ({ value, label: rsvpLabels[value] }))]
+
+function MeetupRow({ meetup, edit }: { meetup: Meetup; edit?: () => void }) {
+  return <div className="meetup-row">
+    <span className="tile-icon mint"><MapPin size={18}/></span>
+    <div className="meetup-copy"><small>Meetup spot</small><b>{meetup.location}</b>{meetup.time && <small>{timeText(meetup.time)}</small>}</div>
+    <a className="icon-button" href={mapsUrl(meetup.location)} target="_blank" rel="noreferrer" aria-label="Open meetup spot in Maps"><ExternalLink size={16}/></a>
+    {edit && <button type="button" className="icon-button" onClick={edit} aria-label="Edit meetup"><Pencil size={16}/></button>}
+  </div>
+}
 
 export function Home({ trip, actor, navigate, openExpense, openActivity, addExpense }: {
   trip: Trip; actor: string; navigate: (route: string) => void; openExpense: (expense: Expense) => void; openActivity: (activity: Activity) => void; addExpense: () => void
@@ -24,16 +34,17 @@ export function Home({ trip, actor, navigate, openExpense, openActivity, addExpe
       ].map(({ route, label, icon: Icon }) => <button className="panel" key={route} onClick={() => navigate(route)}><Icon size={28}/>{label}</button>)}</div>
       <button className="button primary mobile-add-expense" onClick={addExpense}><Plus size={23}/> Add Expense</button>
     </section>
-    <div className="dashboard-bottom home-desktop-details">
-      <section><SectionHead title="Recent expenses" action="View expenses" onAction={() => navigate('expenses')}/>
+    <div className={'dashboard-bottom home-desktop-details' + (trip.meetup ? ' has-meetup' : '')}>
+      <section className="home-recent"><SectionHead title="Recent expenses" action="View expenses" onAction={() => navigate('expenses')}/>
         {latest.length ? <div className="panel"><ExpenseRows expenses={latest} trip={trip} onClick={openExpense}/></div> : <Empty title="No expenses yet" description="Record your first expense to start tracking the trip."><button className="button secondary small" onClick={() => navigate('expense')}>Add expense</button></Empty>}
       </section>
       <section><SectionHead title="Trip itinerary" action="View plan" onAction={() => navigate('plan')}/>
         <div className="panel itinerary-preview"><div className="itinerary-banner" style={{ backgroundImage: 'linear-gradient(0deg,#102e2acc,transparent 90%),url(' + asset(upcoming[0]?.image || trip.image) + ')' }}>
           <div><CalendarDays size={16}/>{upcoming[0] ? 'Day ' + upcoming[0].day : tripDays(trip)}</div>
         </div>
-        {upcoming.length ? upcoming.map(item => <button className="activity-preview" key={item.id} onClick={() => openActivity(item)}><span className="dot"/><span><b>{item.title}</b><small>{item.time} · {item.kind}</small></span><ChevronRight size={16}/></button>) :
-          <button className="activity-preview" onClick={() => navigate('plan')}><CalendarDays size={16}/><span><b>Plan your first activity</b><small>Pick a day to get started</small></span><ChevronRight size={16}/></button>}
+        {trip.meetup && <MeetupRow meetup={trip.meetup}/>}
+        <div className="home-upcoming">{upcoming.length ? upcoming.map(item => <button className="activity-preview" key={item.id} onClick={() => openActivity(item)}><span className="dot"/><span><b>{item.title}</b><small>{timeText(item.time)} · {item.kind}</small></span><ChevronRight size={16}/></button>) :
+          <button className="activity-preview" onClick={() => navigate('plan')}><CalendarDays size={16}/><span><b>Plan your first activity</b><small>Pick a day to get started</small></span><ChevronRight size={16}/></button>}</div>
         </div>
       </section>
     </div>
@@ -74,9 +85,15 @@ export function BudgetScreen({ trip, actor, open }: { trip: Trip; actor: string;
         const amount = book.collected[member.id] || 0
         const state = amount >= trip.contribution ? 'Confirmed' : trip.payments.some(item => item.kind === 'advance' && item.from === member.id && item.status === 'reported') ? 'Reported' : 'Pending'
         const limit = paymentLimit(trip, 'advance', member.id, trip.owner)
-        return <div className="member-row" key={member.id}><Avatar member={member}/><span className="row-title"><b>{member.name}</b><small>{member.id === trip.owner ? 'Organizer' : 'Member'} · {inr(amount)} received</small></span><span className={'status-pill ' + state.toLowerCase()}>{state}</span>
-          {limit > 0 && (actor === member.id || actor === trip.owner) && <button className="button secondary small" onClick={() => open({ kind: 'advance', from: member.id, to: trip.owner })}>{actor === member.id ? actor === trip.owner ? 'Record' : 'Pay' : 'Cash'}</button>}
-          {limit > 0 && actor === trip.owner && actor !== member.id && <a className="icon-button" aria-label={'Remind ' + member.name + ' on WhatsApp'} href={'https://wa.me/?text=' + encodeURIComponent('Hi ' + member.name + ', your pending contribution for ' + trip.name + ' is ' + inr(limit) + '.')} target="_blank" rel="noreferrer"><ExternalLink size={16}/></a>}
+        const canAct = limit > 0 && (actor === member.id || actor === trip.owner)
+        return <div className="member-row contribution-row" key={member.id}>
+          <Avatar member={member}/>
+          <span className="row-title"><b>{member.name}</b><small>{member.id === trip.owner ? 'Organizer' : 'Member'}</small></span>
+          <div className="contribution-value"><b>{inr(amount)}</b><span className={'status-pill ' + state.toLowerCase()}>{state}</span></div>
+          {canAct && <div className="contribution-actions">
+            <button className="button secondary small" onClick={() => open({ kind: 'advance', from: member.id, to: trip.owner })}>{actor === member.id ? actor === trip.owner ? 'Record' : 'Pay' : 'Cash'}</button>
+            {actor === trip.owner && actor !== member.id && <a className="icon-button" aria-label={'Remind ' + member.name + ' on WhatsApp'} href={'https://wa.me/?text=' + encodeURIComponent('Hi ' + member.name + ', your pending contribution for ' + trip.name + ' is ' + inr(limit) + '.')} target="_blank" rel="noreferrer"><ExternalLink size={16}/></a>}
+          </div>}
         </div>
       })}</div><div className="below"><GroupBalanceNotice trip={trip}/></div>
       <section className="below"><SectionHead title="Organizer payment"/><OrganizerPayment trip={trip} actor={actor} open={open}/></section></section>
@@ -125,15 +142,15 @@ function SettlementPeople({ trip, from, to }: { trip: Trip; from: string; to: st
   </span>
 }
 
-export function Balances({ trip, actor, open, review }: { trip: Trip; actor: string; open: (target: PaymentTarget) => void; review: (payment: Payment, operation: 'confirm' | 'withdraw') => void }) {
+export function Balances({ trip, actor, open, review, copy }: { trip: Trip; copy: (text: string) => void; actor: string; open: (target: PaymentTarget) => void; review: (payment: Payment, operation: 'confirm' | 'withdraw') => void }) {
   const book = ledger(trip)
   const net = book.net[actor] || 0
   return <>
     <div className="balance-banner"><img src={asset(trip.image)} alt=""/></div>
     <div className="notice settlement-notice"><Banknote size={22}/><div><b>Settlement tracking</b><p>Track who owes whom. Payments happen in your UPI app or in cash.</p></div></div>
-    <div className="balance-hero panel"><span className="tile-icon mint">{net < 0 ? <ArrowUpRight size={24}/> : <ArrowDownLeft size={24}/>}</span><div><span>{net < 0 ? 'You owe' : net > 0 ? 'You’ll receive' : 'Your balance'}</span><strong>{inr(Math.abs(net))}</strong></div><p>Only confirmed settlements change the balance.</p></div>
+    <div className={'balance-hero panel' + (net < 0 ? ' balance-hero--due' : '')}><span className={'tile-icon ' + (net < 0 ? 'sand' : 'mint')}>{net < 0 ? <ArrowUpRight size={24}/> : <ArrowDownLeft size={24}/>}</span><div><span>{net < 0 ? 'You owe' : net > 0 ? 'You’ll receive' : 'Your balance'}</span><strong>{inr(Math.abs(net))}</strong></div><p>Only confirmed settlements change the balance.</p></div>
     <div className="dashboard-bottom">
-      <section><SectionHead title="Who pays whom"/>{book.settlements.length ?
+      <section><SectionHead title="Who pays whom" action={book.settlements.length ? 'Copy summary' : undefined} onAction={() => copy(settlementSummary(trip, book.settlements))}/>{book.settlements.length ?
         <div className="panel rows">{book.settlements.map(item => <div className="settlement-row" key={item.from + item.to}>
           <Avatar member={trip.members.find(member => member.id === item.from)}/>
           <SettlementPeople trip={trip} from={item.from} to={item.to}/>
@@ -155,14 +172,42 @@ export function Balances({ trip, actor, open, review }: { trip: Trip; actor: str
   </>
 }
 
-export function Members({ trip, actor, profile, add, share, openReply, tripNotice }: { trip: Trip; actor: string; profile: () => void; add: () => void; share: () => void; openReply: () => void; tripNotice?: string }) {
+export function Members({ trip, actor, profile, add, share, openReply, tripNotice, respond }: {
+  trip: Trip; actor: string; profile: () => void; add: () => void; share: () => void; openReply: () => void; tripNotice?: string;
+  respond: (response: Rsvp | null) => Promise<void>
+}) {
   const organizer = trip.owner === actor
+  const self = trip.members.find(member => member.id === actor)
+  const [savingRsvp, setSavingRsvp] = useState(false)
+  const counts = { going: 0, maybe: 0, declined: 0 }
+  for (const member of trip.members) if (member.rsvp) counts[member.rsvp] += 1
   return <>
-    <section className="members-banner" style={{ backgroundImage: 'linear-gradient(0deg,#093d29b0,#083b2926),url(' + asset('ooty-banner') + ')' }}>
+    <section className="members-banner" style={{ backgroundImage: 'linear-gradient(0deg,#093d29b0,#083b2926),url(' + asset(trip.image) + ')' }}>
       <span className="tile-icon"><UsersRound size={23}/></span><div><h2>{trip.name}</h2><p>{trip.members.length} {trip.members.length === 1 ? 'member' : 'members'}</p></div>
     </section>
     <div className="dashboard-bottom">
-      <section><div className="panel rows">{trip.members.map(member => <div className="member-row" key={member.id}><Avatar member={member}/><span className="row-title"><b>{member.name}{member.id === actor && <small> · You</small>}</b></span><span className={'status-pill ' + (member.id === trip.owner ? 'confirmed' : 'neutral')}>{member.id === trip.owner && <Crown size={13}/>}{member.id === trip.owner ? 'Organizer' : 'Member'}</span></div>)}</div></section>
+      <section>
+        <div className="panel rows">
+          <div className="rsvp-summary" aria-label="RSVP totals">{rsvpOptions.map(value =>
+            <span key={value} className={'status-pill ' + (value === 'going' ? 'confirmed' : value === 'maybe' ? 'pending' : 'neutral')}>{counts[value]} {rsvpLabels[value]}</span>)}</div>
+          {self && !trip.completed && !trip.liveRoster?.closed && <div className="member-row rsvp-control">
+            <span>Your RSVP</span>
+            <ChoiceField label="Your RSVP" compact options={rsvpChoices} value={self.rsvp || 'unanswered'} disabled={savingRsvp}
+              onValueChange={async value => {
+                setSavingRsvp(true)
+                try { await respond(rsvpOptions.find(option => option === value) || null) }
+                finally { setSavingRsvp(false) }
+              }}/>
+          </div>}
+          {trip.members.map(member => <div className="member-row" key={member.id}>
+            <Avatar member={member}/>
+            <span className="row-title"><b>{member.name}{member.id === actor && <small> · You</small>}</b>
+              {member.rsvp && <small>{rsvpLabels[member.rsvp]}</small>}
+            </span>
+            <span className="status-pill neutral">{member.id === trip.owner && <Crown size={13}/>}{member.id === trip.owner ? 'Organizer' : 'Member'}</span>
+          </div>)}
+        </div>
+      </section>
       <section><SectionHead title="Cross-device invitations"/>
         <div className="panel settings-card invite-settings">
           {tripNotice && <p className="trip-sync-status invitation-notice" role="status"><CloudOff size={15}/> {tripNotice}</p>}
@@ -181,10 +226,12 @@ export function Members({ trip, actor, profile, add, share, openReply, tripNotic
   </>
 }
 
-export function Plan({ trip, day, setDay, edit, toggle }: { trip: Trip; day: number; setDay: (day: number) => void; edit: (item?: Activity) => void; toggle: (item: Activity) => void }) {
+export function Plan({ trip, day, setDay, edit, toggle, editMeetup }: { trip: Trip; editMeetup?: () => void; day: number; setDay: (day: number) => void; edit: (item?: Activity) => void; toggle: (item: Activity) => void }) {
   const tripLength = days(trip)
   const items = trip.plan.filter(item => item.day === day).sort((a, b) => a.time.localeCompare(b.time))
   return <>
+    {trip.meetup ? <div className="panel plan-meetup"><MeetupRow meetup={trip.meetup} edit={editMeetup}/></div>
+      : editMeetup && <button type="button" className="text-button" onClick={editMeetup}><MapPin size={16}/> Pin meetup spot</button>}
     <div className={'list-toolbar itinerary-toolbar' + (tripLength < 9 ? ' itinerary-toolbar--days' : '')}>
       {tripLength < 9 ? <div className="segments days">
         {Array.from({ length: tripLength }, (_, i) => i + 1).map(item => <button className={item === day ? 'selected' : ''} aria-pressed={item === day} key={item} onClick={() => setDay(item)}>Day {item}</button>)}
@@ -192,6 +239,7 @@ export function Plan({ trip, day, setDay, edit, toggle }: { trip: Trip; day: num
         options={Array.from({ length: tripLength }, (_, i) => ({ value: String(i + 1), label: 'Day ' + (i + 1) }))}/>}
       <button className="button secondary small" onClick={() => edit()}><Plus size={17}/> Add item</button>
     </div>
+    <div className="itinerary-day-content" key={day}>
     {items.length ? <div className="timeline">{items.map(item => <article className="timeline-item panel" key={item.id}>
       <div className="timeline-main"><small><span className="timeline-dot"/>{timeText(item.time)}</small><h2><button onClick={() => edit(item)}>{item.title}</button></h2>{item.details && <p>{item.details}</p>}
       <div className="timeline-actions">{item.location && <a href={mapsUrl(item.location)} aria-label={'Open ' + item.location + ' in Maps'} target="_blank" rel="noreferrer"><MapPin size={15}/> Map</a>}<button className="text-button" onClick={() => toggle(item)}>{item.done ? <CircleCheck size={16}/> : <Check size={16}/>} {item.done ? 'Completed' : 'Mark complete'}</button></div></div>
@@ -201,6 +249,7 @@ export function Plan({ trip, day, setDay, edit, toggle }: { trip: Trip; day: num
       <div className="budget-callout panel"><Wallet size={26}/><span><small>Estimated Activity Cost</small></span><strong>{inr(items.reduce((sum, item) => sum + item.cost, 0))}</strong></div>
       <a className="panel button secondary" href={mapsUrl(trip.destination)} target="_blank" rel="noreferrer"><MapPin size={20}/> Open Destination in Maps <ExternalLink size={15}/></a>
     </div>}
+    </div>
   </>
 }
 

@@ -2,11 +2,11 @@ import Dexie, { type Table } from 'dexie'
 import { create } from 'zustand'
 import { checkedUsername, clearSignupAttempt, cloudDelete, cloudDisplayName, cloudRecovery, cloudRegister, cloudReset, cloudSignIn, cloudSignOut, cloudVerify,
   readCloudSession, saveCloudSession, type CloudIdentity, type CloudSession } from './accounts'
-import { inviteFor, mergeRoster, parseExchange, replyFor, validatedTrip, type Exchange } from './invitations'
+import { inviteFor, mergeRoster, parseExchange, replyFor, validatedMeetup, validatedTrip, type Exchange } from './invitations'
 import { closeLiveRoster, fetchTripChanges, hasRoomAccess, hasRoomOwnerAccess, joinLiveRoster, newLiveRoster, setRoomSession, publishPayment, publishRoster, publishTripChange, readPayment, startTripSync, type LiveRoster, type PaymentRef } from './live-roster'
 import { qrPhotoUrl } from './qr-photo'
 import { paymentLimit } from './finance'
-import { type Activity, type Attachment, type Expense, type Payment, type Person, type Trip, uid } from './model'
+import { rsvpOptions, type Activity, type Attachment, type Expense, type Meetup, type Payment, type Person, type Rsvp, type Trip, uid } from './model'
 
 type TripFields = Pick<Trip, 'name' | 'destination' | 'start' | 'end' | 'budget' | 'emergency' | 'contribution' | 'completed' | 'image'>
 type Action =
@@ -19,12 +19,14 @@ type Action =
   | { type: 'profile'; value: Person }
   | { type: 'add_member'; value: Person }
   | { type: 'member_name'; value: string }
+  | { type: 'rsvp'; value: Rsvp | null }
+  | { type: 'meetup'; value: Meetup | null }
   | { type: 'report'; value: Payment }
   | { type: 'confirm'; value: string }
   | { type: 'withdraw'; value: string }
 type Profile = { id: string; name: string; displayName?: string; theme: 'light' | 'dark'; active: string }
 type Identity = Pick<CloudIdentity, 'id' | 'username'>
-type StoredTrip = Trip & { workspace: string }
+type StoredTrip = Trip & { workspace: string; planningSynced?: true }
 type State = { ready: boolean; trips: Trip[]; profile: Profile; account?: Identity; online: boolean }
 const isLegacyDemo = (trip: Trip & { demo?: boolean; example?: boolean }) => trip.demo === true || trip.example === true
 const guestKey = 'profile'
@@ -51,7 +53,7 @@ const visibleTrips = (workspace: string) => db.workspaceTrips.where('workspace')
 
 const upsert = <T extends {id: string}>(items: T[], value: T) => items.some(item => item.id === value.id) ? items.map(item => item.id === value.id ? value : item) : [...items, value]
 
-function update(trip: Trip, action: Action): Trip {
+function update(trip: Trip, action: Action, actor: string): Trip {
   switch (action.type) {
     case 'create': return action.value
     case 'trip': return { ...trip, ...action.value }
@@ -61,6 +63,8 @@ function update(trip: Trip, action: Action): Trip {
     case 'delete_activity': return { ...trip, plan: trip.plan.filter(item => item.id !== action.value) }
     case 'add_member': return { ...trip, members: upsert(trip.members, action.value) }
     case 'member_name': return trip
+    case 'rsvp': return { ...trip, members: trip.members.map(member => member.id === actor ? { ...member, rsvp: action.value ?? undefined } : member) }
+    case 'meetup': return { ...trip, meetup: action.value === null ? undefined : validatedMeetup(action.value) }
     case 'profile': {
       const saved = trip.members.find(member => member.id === action.value.id)
       const { name, upi, qr } = action.value
@@ -76,7 +80,8 @@ function update(trip: Trip, action: Action): Trip {
 
 function validate(trip: Trip, actor: string, action: Action) {
   if (!trip.members.some(member => member.id === actor)) throw new Error('Join this trip to make changes.')
-  if (action.type === 'trip' && actor !== trip.owner) throw new Error('Only the organizer can edit the trip.')
+  if ((action.type === 'trip' || action.type === 'meetup') && actor !== trip.owner) throw new Error('Only the organizer can edit the trip.')
+  if (action.type === 'rsvp' && action.value !== null && !rsvpOptions.includes(action.value)) throw new Error('Choose a valid RSVP.')
   if (action.type === 'add_member') {
     if (actor !== trip.owner) throw new Error('Only the organizer can add travelers.')
     if (trip.members.length >= 100) throw new Error('A trip can include up to 100 travelers.')
@@ -279,13 +284,14 @@ export async function signOut() {
   if (session && navigator.onLine) await cloudSignOut(session.token).catch(() => {})
 }
 
-const sharedActions = new Set(['trip', 'expense', 'delete_expense', 'activity', 'delete_activity', 'report', 'confirm', 'withdraw', 'member_name'])
+const sharedActions = new Set(['trip', 'expense', 'delete_expense', 'activity', 'delete_activity', 'report', 'confirm', 'withdraw', 'member_name', 'meetup', 'rsvp'])
 const tripFields = ({ name, destination, start, end, budget, emergency, contribution, completed, image }: Trip): TripFields =>
   ({ name, destination, start, end, budget, emergency, contribution, completed, image })
 
 function applyShared(trip: Trip, actor: string, action: Action) {
   if (!sharedActions.has(action.type)) throw new Error('Invalid trip change.')
   validate(trip, actor, action)
+  if (action.type === 'rsvp' || action.type === 'meetup') return update(trip, action, actor)
   if (action.type === 'member_name') {
     const name = action.value.trim()
     if (!name || name.length > 50 || trip.members.some(member => member.id !== actor && member.name.toLowerCase() === name.toLowerCase())) {
@@ -293,7 +299,7 @@ function applyShared(trip: Trip, actor: string, action: Action) {
     }
     return { ...trip, members: trip.members.map(member => member.id === actor ? { ...member, name } : member) }
   }
-  const changed = update(trip, action.type === 'trip' ? { type: 'trip', value: tripFields({ ...trip, ...action.value }) } : action)
+  const changed = update(trip, action.type === 'trip' ? { type: 'trip', value: tripFields({ ...trip, ...action.value }) } : action, actor)
   const canonical = inviteFor(changed, trip.shareKey!).trip
   const privateById = new Map(trip.expenses.filter(item => item.kind !== 'personal').map(item => [item.id, item]))
   return { ...trip, ...tripFields(canonical), plan: canonical.plan, payments: canonical.payments,
@@ -383,7 +389,7 @@ async function saveAction(workspace: string, trip: Trip, action: Action) {
     if (current && action.type === 'create') throw new Error('This trip already exists.')
     const latest = current || trip
     validate(latest, workspace, action)
-    await db.workspaceTrips.put({ ...update(latest, action), workspace })
+    await db.workspaceTrips.put({ ...update(latest, action, workspace), workspace })
   })
   await refresh(workspace)
   if (action.type === 'profile' && navigator.onLine) {
@@ -543,10 +549,48 @@ function hasLocalRecords(current: Trip, next: Trip) {
   } catch { return true }
 }
 
+async function restorePlanningChanges(saved: StoredTrip, room: LiveRoster) {
+  // An older tab may have advanced the cursor past changes it did not understand.
+  const limit = saved.sharedSequence!
+  let batch = await fetchTripChanges(room)
+  const snapshot = batch.snapshot ? parseExchange(batch.snapshot) : undefined
+  if (snapshot?.kind !== 'invite' || snapshot.trip.id !== saved.id || snapshot.trip.owner !== saved.owner) {
+    throw new Error('The shared trip could not be loaded.')
+  }
+  const responses = new Map(snapshot.trip.members.map(member => [member.id, member.rsvp]))
+  let updated: Trip = { ...saved, meetup: snapshot.trip.meetup,
+    members: saved.members.map(member => ({ ...member, rsvp: responses.get(member.id) })) }
+  while (true) {
+    for (const edit of batch.edits) {
+      if (edit.sequence > limit) break
+      const action = edit.action as Action | undefined
+      if (action?.type === 'meetup' || action?.type === 'rsvp') {
+        try { updated = applyShared(updated, edit.actor, action) } catch { /* Ignore unauthorized or malformed changes. */ }
+      }
+    }
+    const last = batch.edits.at(-1)?.sequence || 0
+    if (last >= limit || batch.edits.length < 50) break
+    batch = await fetchTripChanges(room, last)
+  }
+  const recovered = new Map(updated.members.map(member => [member.id, member.rsvp]))
+  await db.transaction('rw', db.workspaceTrips, async () => {
+    const key = [saved.workspace, saved.id] as [string, string]
+    const current = await db.workspaceTrips.get(key)
+    if (current?.liveRoster?.code !== room.code || current.sharedSequence !== limit || current.planningSynced) return
+    await db.workspaceTrips.update(key, { planningSynced: true, meetup: updated.meetup,
+      members: current.members.map(member => ({ ...member, rsvp: recovered.get(member.id) })) })
+  })
+}
+
 async function pullTrip(workspace: string, id: string, code: string): Promise<void> {
   const saved = await db.workspaceTrips.get([workspace, id])
   const room = saved?.liveRoster
   if (!saved || !room?.published || room.code !== code) return
+  if (saved.sharedSequence !== undefined && !saved.planningSynced) {
+    await restorePlanningChanges(saved, room)
+    await refresh(workspace)
+    return pullTrip(workspace, id, code)
+  }
   const changes = await fetchTripChanges(room, saved.sharedSequence)
   if (!changes.active && hasRoomOwnerAccess(room) && saved.shareKey) {
     await startTripSync(room, JSON.stringify(inviteFor(saved, saved.shareKey)))
@@ -569,7 +613,9 @@ async function pullTrip(workspace: string, id: string, code: string): Promise<vo
       let next: StoredTrip = { ...current, members: changes.members.map(member => currentMembers.get(member.id) || member) }
       if (base) {
         const prior = new Map(current.expenses.map(item => [item.id, item]))
-        next = { ...next, ...tripFields(base), plan: base.plan, payments: base.payments,
+        const responses = new Map(base.members.map(member => [member.id, member.rsvp]))
+        next = { ...next, ...tripFields(base), meetup: base.meetup, plan: base.plan, payments: base.payments, planningSynced: true,
+          members: next.members.map(member => ({ ...member, rsvp: responses.get(member.id) })),
           expenses: [...base.expenses.map(item => ({ ...item, notes: prior.get(item.id)?.notes || '', receipt: prior.get(item.id)?.receipt,
             weights: item.weights || prior.get(item.id)?.weights })),
             ...current.expenses.filter(item => item.kind === 'personal')], sharedSequence: 0 }

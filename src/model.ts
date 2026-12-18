@@ -4,7 +4,11 @@ export const categories = ['Transport', 'Accommodation', 'Food & dining', 'Activ
 export type Category = typeof categories[number]
 export type Split = 'equal' | 'selected' | 'custom' | 'percentage'
 export type Attachment = { name: string; type: string; data?: string; path?: string }
-export type Person = { id: string; name: string; avatar?: string; upi?: string; qr?: Attachment; paymentVersion?: string; pendingPayment?: string }
+export const rsvpLabels = { going: 'Going', maybe: 'Maybe', declined: 'Can’t go' } as const
+export type Rsvp = keyof typeof rsvpLabels
+export const rsvpOptions = Object.keys(rsvpLabels) as Rsvp[]
+export type Meetup = { location: string; time?: string }
+export type Person = { id: string; name: string; avatar?: string; rsvp?: Rsvp; upi?: string; qr?: Attachment; paymentVersion?: string; pendingPayment?: string }
 export type Expense = {
   id: string; title: string; amount: number; category: Category; payer: string
   kind: 'shared' | 'personal' | 'fund'; date: string; method: Split
@@ -18,7 +22,7 @@ export type Activity = { id: string; title: string; day: number; time: string; l
 export type Trip = {
   id: string; name: string; destination: string; start: string; end: string; budget: number; emergency: number
   contribution: number; owner: string; members: Person[]; completed: boolean; image: string
-  expenses: Expense[]; payments: Payment[]; plan: Activity[]
+  expenses: Expense[]; payments: Payment[]; plan: Activity[]; meetup?: Meetup
   shareKey?: string; liveRoster?: LiveRoster; sharedSequence?: number
 }
 const illustratedArt = new Set(['ooty-banner', 'goa', 'munnar', 'ooty-lake', 'welcome-board', 'join-board', 'split-travelers', 'western-ghats'])
